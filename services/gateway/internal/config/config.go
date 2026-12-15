@@ -42,6 +42,11 @@ type Config struct {
 	// exactly "true" (set in .env.beta); anything else, or unset, is false.
 	DocsEnabled bool
 
+	// MetricsEnabled serves Prometheus metrics at /metrics. True only when
+	// METRICS_ENABLED is exactly "true" (only docker-compose sets it: the
+	// deployed gateway is public); anything else, or unset, is false.
+	MetricsEnabled bool
+
 	// CORSAllowedOrigins are the web origins allowed to call the gateway from
 	// a browser, from CORS_ALLOWED_ORIGINS (comma separated, e.g.
 	// "http://localhost:8081"). Empty by default, which turns CORS off. Native
@@ -89,6 +94,7 @@ func Load() *Config {
 		JWTPublicKey:       publicKey,
 		UpstreamTimeout:    env.Duration("UPSTREAM_TIMEOUT", defaultUpstreamTimeout),
 		DocsEnabled:        env.Get("DOCS_ENABLED", "") == "true",
+		MetricsEnabled:     env.Get("METRICS_ENABLED", "") == "true",
 		CORSAllowedOrigins: env.List("CORS_ALLOWED_ORIGINS"),
 	}
 }

@@ -1,6 +1,6 @@
 // Package server holds the HTTP lifecycle every service shares: health and
-// readiness endpoints for the platform, and serving until a shutdown signal
-// with in-flight requests allowed to finish.
+// readiness endpoints for the platform, the Prometheus scrape endpoint, and
+// serving until a shutdown signal with in-flight requests allowed to finish.
 package server
 
 import (
@@ -9,8 +9,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/response"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 )
 
@@ -52,6 +55,14 @@ func Health(app *fiber.App, log *zap.Logger, checks map[string]Check) {
 
 		return c.JSON(response.OK(fiber.Map{"status": "ready"}))
 	})
+}
+
+// Metrics registers GET /metrics (middleware.MetricsPath), unauthenticated,
+// for Prometheus to scrape: the default registry, so the HTTP metrics from
+// middleware.Metrics plus the Go runtime and process metrics client_golang
+// registers on its own.
+func Metrics(app *fiber.App) {
+	app.Get(middleware.MetricsPath, adaptor.HTTPHandler(promhttp.Handler()))
 }
 
 // Run serves app on port until SIGINT or SIGTERM, then stops accepting

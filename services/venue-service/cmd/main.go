@@ -48,8 +48,9 @@ func main() {
 	historyUC := application.NewHistoryUseCase(venueRepo, squadDirectory, venueUC)
 
 	app := fiber.New()
-	app.Use(middleware.RequestID(), middleware.Logging(log, middleware.LogFull), middleware.Recover(log))
+	app.Use(middleware.RequestID(), middleware.Metrics(), middleware.Logging(log, middleware.LogFull), middleware.Recover(log))
 	server.Health(app, log, map[string]server.Check{"postgres": pool.Ping})
+	server.Metrics(app)
 	transporthttp.RegisterRoutes(app, &transporthttp.Handlers{
 		Venue:    transporthttp.NewVenueHandler(venueUC, favoriteUC),
 		Favorite: transporthttp.NewFavoriteHandler(favoriteUC, venueUC),
