@@ -33,6 +33,8 @@ func main() {
 		log.Fatal("failed to connect to the database", zap.Error(err))
 	}
 
+	postgres.Metrics(pool)
+
 	authorizer, err := authz.New[domain.Role, domain.Action](policy.CSV)
 	if err != nil {
 		log.Fatal("failed to load the authorization policy", zap.Error(err))

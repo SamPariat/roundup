@@ -95,6 +95,8 @@ Cloud Run in asia-south1, every service scales to zero (no min-instances; cold s
 - [x] Self-hosted Loki + Alloy in local compose: search logs by request ID in Grafana
 - [x] Set up Prometheus metrics endpoint per service
 - [x] Create Grafana dashboards — request rate, error rate and p95 latency per service
+- [x] DB pool metrics (pgxpool) on every DB service (`shared/postgres/metrics.go`)
+- [x] Venue cache hit/miss metrics (`PrometheusCacheAdapter`)
 - [ ] Configure alert — error rate > 1% for 5min → Discord
 - [ ] Configure alert — service down → Discord
 - [ ] Add OpenTelemetry tracing to each service, keyed on the request ID
