@@ -10,6 +10,7 @@ Go workspace: `shared` and `services/*` each own a go.mod. Run commands inside e
 ## Clean code
 - Replaced code is deleted, never deprecated.
 - Shared code is used directly from main.go: no per-service wrappers or renames.
+- New code copies its nearest sibling's shape and naming (e.g. adapters: `<Tech><Role>Adapter` in `<tech>_<role>_adapter.go`, clock as a `now` field tests overwrite).
 - Doc comment on every package and exported name; comments say why.
 - No Kafka, gRPC or Redis unless asked.
 - Keep ROUNDUP-TASKS.md and ROUNDUP-DIRECTORY-STRUCTURE.md in sync with the code.
