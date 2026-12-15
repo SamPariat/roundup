@@ -60,7 +60,6 @@ flowchart LR
     user --> userdb[("users db")]:::db
     event --> eventdb[("events db")]:::db
     venue --> venuedb[("venues db")]:::db
-    venue --> redis[("Redis cache")]:::db
     venue --> places{{"Google Places<br/>API (New)"}}:::external
 
     auth -. "create user" .-> user
@@ -115,7 +114,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | **Services** | Go 1.27, Fiber v3 | |
 | **Data** | PostgreSQL 18 (one per service), sqlc + pgx, goose migrations | |
-| **Cache** | Redis (venue search and details) | |
+| **Cache** | In-process memory cache in venue-service (venue search and details) | |
 | **Auth** | Custom phone OTP + Ed25519 JWTs | an SMS provider for production |
 | **Permissions** | Casbin, from a `policy.csv` per service | |
 | **Places** | Google Places API (New) | |
@@ -133,7 +132,7 @@ roundup/
 ├── assets/brand/       # logo, banner and mark files
 ├── scripts/            # dev helper scripts
 ├── .github/workflows/  # CI
-├── docker-compose.yml  # databases, Redis and the services for local development
+├── docker-compose.yml  # databases and the services for local development
 ├── go.work             # Go workspace listing every module
 └── Makefile            # convenience commands
 ```
@@ -197,7 +196,7 @@ docker compose up -d
 docker compose ps   # every container should show as healthy
 ```
 
-Starts one Postgres per service (auth, user, event, venue) and Redis. The Go services are not started by this.
+Starts one Postgres per service (auth, user, event, venue). The Go services are not started by this.
 
 ### 5. Run migrations
 
@@ -369,7 +368,7 @@ Or use the Makefile shortcuts: `make auth-run`, `make user-run`, `make event-run
 | Live | auth-service | 3001 | Phone OTP sign-in, Ed25519 access and refresh tokens |
 | Live | user-service | 3002 | Profiles, squads and members, device tokens |
 | Live | event-service | 3003 | Events, RSVPs, place suggestions, open votes |
-| Live | venue-service | 3006 | Places API (New) search and details with a Redis cache; favorites and squad history |
+| Live | venue-service | 3006 | Places API (New) search and details with an in-memory cache; favorites and squad history |
 | Next | scheduler-service | 3005 | Runs scheduled jobs, such as closing voting at its deadline |
 | Next | billing-service | 3004 | Receipt scanning, bill splitting, debts |
 | Planned | notification-service | | Push notifications |
@@ -377,7 +376,7 @@ Or use the Makefile shortcuts: `make auth-run`, `make user-run`, `make event-run
 | Planned | realtime-service | | WebSocket updates |
 
 
-Every HTTP route is versioned under `/api/v1` (e.g. `/api/v1/users/me`). Postgres runs one container per service (auth 5433, user 5434, event 5435, venue 5438) and Redis is on 6379.
+Every HTTP route is versioned under `/api/v1` (e.g. `/api/v1/users/me`). Postgres runs one container per service (auth 5433, user 5434, event 5435, venue 5438).
 
 ### API docs
 

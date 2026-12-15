@@ -1,2 +1,2 @@
-// Package cache provides a Redis implementation of domain.VenueCache.
+// Package cache provides an in-process implementation of domain.VenueCache.
 package cache
