@@ -54,7 +54,7 @@ roundup/
 │   └── admin-service/                    # planned
 │
 ├── go.work                               # Go workspace — lists every service + shared
-├── docker-compose.yml                    # one Postgres per service, Redis, and the services (`services` and `observability` profiles)
+├── docker-compose.yml                    # one Postgres per service and the services (`services` and `observability` profiles)
 ├── observability/                        # local metrics and logs
 │   ├── prometheus/                       # scrape config
 │   ├── loki/                             # loki.yml, log storage and retention
@@ -279,6 +279,6 @@ internal/
 | feature-flag-service | planned | 3013          | 5440    |
 | admin-service        | planned | 3014          | —       |
 
-_Redis on 6379 is used only by venue-service's best-effort cache locally; production launches without it. All public HTTP routes are versioned under `/api/v1`; service-to-service routes live under `/internal/v1` and are never exposed by the gateway._
+_venue-service's cache is in-process (per instance), so there is no cache container. All public HTTP routes are versioned under `/api/v1`; service-to-service routes live under `/internal/v1` and are never exposed by the gateway._
 
 > **Later:** AI features are deferred, except receipt scanning for bills.

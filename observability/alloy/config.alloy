@@ -8,7 +8,7 @@ discovery.docker "containers" {
 discovery.relabel "roundup" {
 	targets = discovery.docker.containers.targets
 
-	// Only the gateway and the *-service containers; databases, redis and the
+	// Only the gateway and the *-service containers; databases and the
 	// observability stack itself are dropped.
 	rule {
 		source_labels = ["__meta_docker_container_name"]
