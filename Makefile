@@ -14,10 +14,15 @@ SERVICE_DIRS := $(AUTH_DIR) $(EVENT_DIR) $(GATEWAY_DIR) $(USER_DIR) $(VENUE_DIR)
 APP_ENV ?= beta
 export APP_ENV
 
+# Load test knobs: make load-test VUS=20 DURATION=10m
+VUS ?= 10
+DURATION ?= 5m
+
 .PHONY: install \
 	setup \
 	services-up \
 	services-down \
+	load-test \
 	services-logs \
 	jwt-keys \
 	auth-migrate-up \
@@ -73,6 +78,16 @@ services-up:
 
 services-down:
 	docker compose --profile services --profile observability stop gateway auth-service event-service venue-service user-service prometheus grafana loki alloy
+
+# Sends steady traffic through the gateway as a test user (k6 in Docker, beta dev
+# OTP from auth-service's .env.beta) so the Grafana dashboards fill up. Needs
+# `make services-up`; beta only; makes no Google Places calls. Compose has no
+# top-level name, so its network is <directory>_default.
+load-test:
+	@if [ "$(APP_ENV)" != "beta" ]; then echo "load-test runs only with APP_ENV=beta (got $(APP_ENV))"; exit 1; fi
+	@code=$$(sed -n 's/^OTP_DEV_CODE=//p' $(AUTH_DIR)/.env.beta 2>/dev/null | tail -n 1 | tr -d "\"'"); \
+	if [ -z "$$code" ]; then echo "OTP_DEV_CODE is empty or missing in $(AUTH_DIR)/.env.beta"; exit 1; fi; \
+	docker run --rm --network $(notdir $(CURDIR))_default -v "$(CURDIR)/loadtest:/scripts:ro" -e OTP_CODE="$$code" -e VUS=$(VUS) -e DURATION=$(DURATION) grafana/k6:2.4.0 run /scripts/traffic.js
 
 services-logs:
 	docker compose --profile services logs -f gateway auth-service event-service venue-service user-service

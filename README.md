@@ -336,6 +336,8 @@ Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit)
 
 For logs, open the **Request logs** dashboard (http://localhost:3000/d/roundup-request-logs) and paste the `X-Request-ID` the gateway returns on every response. It lists that request's lines from the gateway and every service it reached, oldest first, and has an Errors panel. Logs come from the Docker containers, so only services run via `make services-up` are shipped.
 
+`make load-test` (needs `make services-up`) sends about five minutes of realistic traffic through the gateway as a test user, so every dashboard row has data. Override the load with `make load-test VUS=20 DURATION=10m`. It runs on beta only and makes no Google Places calls, so it costs nothing. k6 prints its own p95 and error rate at the end.
+
 ![Request logs dashboard in Grafana](assets/screenshots/grafana-request-logs.png)
 
 ![Roundup services dashboard in Grafana](assets/screenshots/grafana-roundup-services.png)

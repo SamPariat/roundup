@@ -61,6 +61,8 @@ roundup/
 │   ├── alloy/                            # config.alloy, ships Docker container logs to Loki
 │   └── grafana/                          # provisioning (Prometheus + Loki datasources) and dashboards
 │       └── dashboards/                   # roundup-services.json, roundup-request-logs.json
+├── loadtest/
+│   └── traffic.js                        # k6 traffic script for `make load-test`
 ├── Makefile                              # convenience commands
 ├── .golangci.yml
 ├── .editorconfig
