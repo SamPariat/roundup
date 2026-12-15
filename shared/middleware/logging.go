@@ -63,7 +63,7 @@ func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
 
 		err := c.Next()
 
-		status := c.Response().StatusCode()
+		status := statusOf(c, err)
 		fields := append(base[:len(base):len(base)],
 			zap.Int("status", status),
 			zap.Duration("latency", time.Since(start)),
@@ -75,7 +75,7 @@ func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
 			fields = append(fields, bodyField("respBody", c.Response().Body()))
 		}
 
-		logCompleted(log, c, "response", status, fields)
+		logCompleted(log, c, "response", status, err, fields)
 
 		return err
 	}
@@ -88,8 +88,8 @@ func accessLog(log *zap.Logger) fiber.Handler {
 		start := time.Now()
 		err := c.Next()
 
-		status := c.Response().StatusCode()
-		logCompleted(log, c, "access", status, accessFields(c, status, time.Since(start)))
+		status := statusOf(c, err)
+		logCompleted(log, c, "access", status, err, accessFields(c, status, time.Since(start)))
 
 		return err
 	}
@@ -127,11 +127,14 @@ func accessFields(c fiber.Ctx, status int, took time.Duration) []zap.Field {
 	return fields
 }
 
-// logCompleted writes the line for a completed request, with the error saved
-// by response.Error if any, at error level for a 5xx.
-func logCompleted(log *zap.Logger, c fiber.Ctx, msg string, status int, fields []zap.Field) {
+// logCompleted writes the line for a completed request at error level for a
+// 5xx, with the error saved by response.Error, or else the one the chain
+// returned to Fiber's error handler (an unmatched route, a handler's error).
+func logCompleted(log *zap.Logger, c fiber.Ctx, msg string, status int, err error, fields []zap.Field) {
 	if handlerErr := response.ErrorFrom(c); handlerErr != nil {
 		fields = append(fields, zap.Error(handlerErr))
+	} else if err != nil {
+		fields = append(fields, zap.Error(err))
 	}
 
 	if status >= fiber.StatusInternalServerError {
