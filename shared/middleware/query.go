@@ -37,16 +37,11 @@ func queryField(c fiber.Ctx) zap.Field {
 }
 
 // loggedQueryValue is what the logs keep of one query parameter: a sensitive
-// key's value redacted, a phone masked, a location rounded (or redacted when
-// it isn't a number, since it could then hold anything), and any other value
-// whole.
+// key's value redacted, a location rounded (or redacted when it isn't a
+// number, since it could then hold anything), and any other value whole.
 func loggedQueryValue(key, value string) string {
 	if _, ok := sensitiveKeys[key]; ok {
 		return redacted
-	}
-
-	if _, ok := phoneKeys[key]; ok {
-		return maskPhone(value)
 	}
 
 	if _, ok := locationKeys[key]; ok {

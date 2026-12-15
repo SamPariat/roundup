@@ -48,15 +48,9 @@ func TestLoggingRedactsALocationThatIsNotANumber(t *testing.T) {
 }
 
 func TestLoggingRedactsSensitiveQueryKeys(t *testing.T) {
-	lines := getLogged(t, "/venues?code=123456&refreshToken=abc")
+	lines := getLogged(t, "/venues?code=123456&refreshToken=abc&phone=%2B919876543210")
 
-	assert.Equal(t, map[string]any{"code": redacted, "refreshToken": redacted}, lines.req["query"])
-}
-
-func TestLoggingMasksPhoneQueryKeys(t *testing.T) {
-	lines := getLogged(t, "/venues?phone=%2B919876543210")
-
-	assert.Equal(t, map[string]any{"phone": "*********3210"}, lines.req["query"])
+	assert.Equal(t, map[string]any{"code": redacted, "refreshToken": redacted, "phone": redacted}, lines.req["query"])
 }
 
 func TestLoggingKeepsLongQueryValuesWhole(t *testing.T) {

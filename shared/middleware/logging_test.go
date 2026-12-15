@@ -152,23 +152,18 @@ func TestLoggingSkipsMetricsScrapes(t *testing.T) {
 	}
 }
 
-// TestLoggingMasksPhoneNumbers keeps the last 4 digits of a user's phone and
-// of every uploaded contact, enough to match a line to a user without
-// logging the number. Anything else under a phone key is redacted.
-func TestLoggingMasksPhoneNumbers(t *testing.T) {
+// TestLoggingRedactsPhoneNumbers hides a user's phone and the whole list of
+// contacts they upload; a venue's public phoneNumber stays.
+func TestLoggingRedactsPhoneNumbers(t *testing.T) {
 	lines := postJSON(t, LogFull,
-		`{"phones":["+919876543210","+14155550123",42],"note":{"phone":{"n":"+44"}}}`,
+		`{"phones":["+919876543210","+14155550123"]}`,
 		`{"data":{"phone":"+919876543210","phoneNumber":"+91 80 4000 0000"}}`,
 	)
 
+	assert.Equal(t, map[string]any{"phones": redacted}, lines.req["reqBody"])
 	assert.Equal(t,
-		map[string]any{"phones": []any{"*********3210", "********0123", redacted}, "note": map[string]any{"phone": redacted}},
-		lines.req["reqBody"],
-	)
-	assert.Equal(t,
-		map[string]any{"data": map[string]any{"phone": "*********3210", "phoneNumber": "+91 80 4000 0000"}},
+		map[string]any{"data": map[string]any{"phone": redacted, "phoneNumber": "+91 80 4000 0000"}},
 		lines.resp["respBody"],
-		"phoneNumber is a venue's public number and stays whole",
 	)
 }
 
@@ -246,7 +241,7 @@ func TestLoggingRedactsSensitiveKeys(t *testing.T) {
 		`{"data":[{"accessToken":"a","refreshToken":{"v":"r"},"userID":"u"}]}`,
 	)
 
-	assert.Equal(t, map[string]any{"phone": "*********3210", "code": redacted}, lines.req["reqBody"])
+	assert.Equal(t, map[string]any{"phone": redacted, "code": redacted}, lines.req["reqBody"])
 	assert.Equal(t,
 		map[string]any{"data": []any{map[string]any{"accessToken": redacted, "refreshToken": redacted, "userID": "u"}}},
 		lines.resp["respBody"],
