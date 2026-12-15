@@ -91,13 +91,14 @@ Cloud Run in asia-south1, every service scales to zero (no min-instances; cold s
 - [x] Graceful shutdown on SIGTERM and panic recovery on every service (`shared/server.Run`, `shared/middleware.Recover`)
 - [x] Structured request/response logs with the gateway's request ID on every service
 
-- [x] Self-hosted Prometheus + Grafana in local compose (`observability` profile, `make metrics-up`)
-- [ ] Ship Cloud Run logs to Grafana Loki
+- [x] Self-hosted Prometheus + Grafana in local compose (`observability` profile, `make observability-up`)
+- [x] Self-hosted Loki + Alloy in local compose: search logs by request ID in Grafana
 - [x] Set up Prometheus metrics endpoint per service
 - [x] Create Grafana dashboards — request rate, error rate and p95 latency per service
 - [ ] Configure alert — error rate > 1% for 5min → Discord
 - [ ] Configure alert — service down → Discord
 - [ ] Add OpenTelemetry tracing to each service, keyed on the request ID
+- [ ] Production logs: ship Cloud Run logs (Cloud Logging) at deploy time
 - [ ] Production metrics: pick a collector at deploy time (Cloud Run scales to zero, so it can't be scraped)
 
 ---

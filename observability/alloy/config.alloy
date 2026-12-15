@@ -1,0 +1,58 @@
+// Ships the Go services' container logs to Loki. Labels are kept to
+// service and level; requestID stays in the line and is found with |= "...".
+
+discovery.docker "containers" {
+	host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "roundup" {
+	targets = discovery.docker.containers.targets
+
+	// Only the gateway and the *-service containers; databases and the
+	// observability stack itself are dropped.
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/roundup-(gateway|[a-z0-9-]+-service)"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+}
+
+loki.source.docker "roundup" {
+	host          = "unix:///var/run/docker.sock"
+	targets       = discovery.relabel.roundup.output
+	relabel_rules = discovery.relabel.roundup.rules
+	forward_to    = [loki.process.roundup.receiver]
+}
+
+// Lines are zap console format:
+// 13:27:30.115	[INFO]	[user-service]	response	{"method": "GET", ...}
+// The bracketed level becomes a lowercase label; the line is left unchanged.
+loki.process "roundup" {
+	stage.regex {
+		expression = "^\\S+\\s+\\[(?P<level>[A-Z]+)\\]"
+	}
+
+	stage.template {
+		source   = "level"
+		template = "{{ ToLower .Value }}"
+	}
+
+	stage.labels {
+		values = {
+			level = "",
+		}
+	}
+
+	forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+}

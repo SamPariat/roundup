@@ -33,7 +33,9 @@ roundup/
 ├── scripts/
 │   └── setup.sh                          # first-time dev environment setup (`make setup`)
 │
-├── assets/brand/                         # logo, banner and mark files
+├── assets/
+│   ├── brand/                            # logo, banner and mark files
+│   └── screenshots/                      # README images, e.g. the Grafana dashboard
 │
 ├── services/                             # every service is Go — see template below
 │   ├── gateway/                          # built
@@ -53,7 +55,12 @@ roundup/
 │
 ├── go.work                               # Go workspace — lists every service + shared
 ├── docker-compose.yml                    # one Postgres per service and the services (`services` and `observability` profiles)
-├── observability/                        # local metrics: prometheus/ scrape config, grafana/ provisioning + dashboards
+├── observability/                        # local metrics and logs
+│   ├── prometheus/                       # scrape config
+│   ├── loki/                             # loki.yml, log storage and retention
+│   ├── alloy/                            # config.alloy, ships Docker container logs to Loki
+│   └── grafana/                          # provisioning (Prometheus + Loki datasources) and dashboards
+│       └── dashboards/                   # roundup-services.json, roundup-request-logs.json
 ├── Makefile                              # convenience commands
 ├── .golangci.yml
 ├── .editorconfig
