@@ -310,7 +310,7 @@ Free plan: 25 credits/month, enough for development and small-scale testing.
 # databases only (always needed)
 docker compose up -d
 
-# all five services in Docker, rebuilt from the current code
+# all five services in Docker, rebuilt from the current code, plus Prometheus, Grafana and Loki
 make services-up
 
 # follow their logs (also in Docker Desktop: Containers → roundup-monorepo → a service → Logs)
@@ -330,11 +330,9 @@ Services in Docker read the same `services/*/.env.<APP_ENV>` files as native run
 
 ### Metrics and logs
 
-```bash
-make services-up && make observability-up
-```
+`make services-up` starts these too.
 
-Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit) and opens on the **Roundup services** dashboard: request rate, 5xx rate, p95/p99 latency, up and instances per service, a per-route table, gateway 502s, and CPU, memory, heap, goroutines and GC. Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make observability-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private on Cloud Run and always serve it.
+Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit) and opens on the **Roundup services** dashboard: request rate, 5xx rate, p95/p99 latency, up and instances per service, a per-route table, gateway 502s, and CPU, memory, heap, goroutines and GC. Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make services-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private on Cloud Run and always serve it.
 
 For logs, open the **Request logs** dashboard (http://localhost:3000/d/roundup-request-logs) and paste the `X-Request-ID` the gateway returns on every response. It lists that request's lines from the gateway and every service it reached, oldest first, and has an Errors panel. Logs come from the Docker containers, so only services run via `make services-up` are shipped.
 
