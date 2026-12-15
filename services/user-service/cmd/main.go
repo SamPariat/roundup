@@ -31,6 +31,8 @@ func main() {
 		log.Fatal("failed to connect to the database", zap.Error(err))
 	}
 
+	postgres.Metrics(pool)
+
 	// PostgresUserRepository implements both UserRepository and DeviceTokenRepository.
 	userRepo := persistence.NewPostgresUserRepository(pool)
 	squadRepo := persistence.NewPostgresSquadRepository(pool)

@@ -36,6 +36,8 @@ func main() {
 		log.Fatal("failed to connect to the database", zap.Error(err))
 	}
 
+	postgres.Metrics(pool)
+
 	otpRepo := persistence.NewPostgresOTPRepository(pool)
 	sessionRepo := persistence.NewPostgresSessionRepository(pool)
 	otpSender := sms.NewConsoleSender(log)

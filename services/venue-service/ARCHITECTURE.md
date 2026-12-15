@@ -76,7 +76,8 @@ services/venue-service/
 │   │   ├── places/
 │   │   │   └── google_maps_adapter.go   # implements domain.PlaceProvider
 │   │   ├── cache/
-│   │   │   └── memory_cache_adapter.go   # implements domain.VenueCache
+│   │   │   ├── memory_cache_adapter.go   # implements domain.VenueCache
+│   │   │   └── prometheus_cache_adapter.go # cache hit/miss metrics decorator
 │   │   └── persistence/
 │   │       ├── postgres_venue_repository.go  # implements domain.VenueRepository
 │   │       └── db/                      # sqlc-generated (db.go, models.go, *.sql.go)
@@ -416,6 +417,8 @@ The `MemoryCacheAdapter` implements `domain.VenueCache` in process: every entry 
 | Photo URL | `venue:photo:v1:{width}:{reference}` | 10 min |
 
 Every key is namespaced under `venue:` so the three kinds of entry never collide. The TTL is `cache.DefaultTTL`, passed to `NewMemoryCacheAdapter` in `main.go` and applied to every write.
+
+`main.go` wraps the memory cache in `PrometheusCacheAdapter`, which counts hits and misses (`cache_lookups_total{cache="venue"}`) through the `VenueCache` port, so any cache store gets metrics.
 
 ### Cache Miss Flow
 

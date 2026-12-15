@@ -24,7 +24,7 @@ roundup/
 │   ├── middleware/                       # RequestID, Metrics, Logging, Recover, UserID (Fiber)
 │   ├── pagination/                       # cursor pagination
 │   ├── phone/                            # phone number normalisation
-│   ├── postgres/                         # pool setup + Postgres error helpers
+│   ├── postgres/                         # pool setup + Postgres error helpers; metrics.go: pool metrics collector
 │   ├── response/                         # JSON response envelope
 │   ├── server/                           # Run: health/ready probes, /metrics, graceful shutdown
 │   ├── serviceclient/                    # HTTP client for service-to-service calls
