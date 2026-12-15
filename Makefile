@@ -19,8 +19,6 @@ export APP_ENV
 	services-up \
 	services-down \
 	services-logs \
-	observability-up \
-	observability-down \
 	jwt-keys \
 	auth-migrate-up \
 	auth-migrate-down \
@@ -65,27 +63,19 @@ setup:
 	done
 
 # Builds and runs all five Go services in Docker alongside the databases
-# (compose "services" profile, services/*/.env.$(APP_ENV)). Logs: Docker Desktop or
+# (compose "services" profile, services/*/.env.$(APP_ENV)), with Grafana
+# (http://localhost:3000), Prometheus (http://localhost:9090) and Loki (searched
+# through Grafana) from the "observability" profile. Logs: Docker Desktop or
 # `make services-logs`. Stop with `make services-down` before `make *-run`,
-# since both use the same ports.
+# since both use the same ports; it leaves the databases running.
 services-up:
-	docker compose --profile services up -d --build
+	docker compose --profile services --profile observability up -d --build
 
 services-down:
-	docker compose --profile services stop gateway auth-service event-service venue-service user-service
+	docker compose --profile services --profile observability stop gateway auth-service event-service venue-service user-service prometheus grafana loki alloy
 
 services-logs:
 	docker compose --profile services logs -f gateway auth-service event-service venue-service user-service
-
-# Starts Grafana (http://localhost:3000), Prometheus (http://localhost:9090) and
-# Loki (searched through Grafana) from the compose "observability" profile. They
-# read the services by container name, so run `make services-up` first;
-# `make *-run` services show as down and ship no logs.
-observability-up:
-	docker compose --profile observability up -d
-
-observability-down:
-	docker compose --profile observability stop prometheus grafana loki alloy
 
 # Generates an Ed25519 keypair for access tokens: the private key goes to
 # auth-service (signs), the public key to the gateway (verifies). Run after

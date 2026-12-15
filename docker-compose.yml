@@ -181,7 +181,7 @@ services:
       - event-service
       - venue-service
 
-  # Local metrics and logs, started with `make observability-up` (observability profile).
+  # Local metrics and logs (observability profile), started by `make services-up`.
   # Prometheus scrapes the services by container name, so they must run via
   # `make services-up`; services started with `make *-run` show as down.
   # Alloy ships the service containers' logs to Loki; Grafana searches them.
