@@ -486,6 +486,7 @@ Scope: the service name (`auth` `gateway` `user` `event` `venue` `billing`), or 
 
 - [SCOPE.md](SCOPE.md): what Roundup does and doesn't do
 - [ROUNDUP-TASKS.md](ROUNDUP-TASKS.md): the roadmap, service by service
+- [CAPACITY.md](CAPACITY.md): load-test results and which service needs scaling first
 - [ROUNDUP-DIRECTORY-STRUCTURE.md](ROUNDUP-DIRECTORY-STRUCTURE.md): the planned layout of every service
 - Each service's `ARCHITECTURE.md`, e.g. [venue-service](services/venue-service/ARCHITECTURE.md) and [event-service](services/event-service/ARCHITECTURE.md)
 - [assets/brand](assets/brand/README.md): the logo files and how to use them
