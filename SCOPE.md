@@ -150,7 +150,7 @@ Time-based notifications (nudges, reminders, the Friday prompt) are scheduler-se
 ┌──────────────────────────────────────────────────────┐
 │  Data                                                │
 │  PostgreSQL — one database per service               │
-│  Redis — venue cache only, best-effort, local        │
+│  venue-service cache — in-process memory, per instance│
 └──────────────────────────────────────────────────────┘
 
 ┌──────────────────────────────────────────────────────┐
@@ -437,7 +437,7 @@ No event store. It reads from the other services' internal endpoints, and a sche
 
 - GCP, `asia-south1`. Every Go service on **Cloud Run, scaling to zero** — no min-instances; cold starts are acceptable.
 - **One Cloud SQL Postgres instance** (db-g1-small) with one database per service, reached over Direct VPC egress.
-- **No Redis at launch.** The venue cache is best-effort, so venue-service runs without it.
+- **The venue cache is in-process.** Each venue-service instance keeps its own memory cache, so it empties on scale-to-zero and cold starts; there is no shared cache service.
 - scheduler-service's jobs are triggered by Cloud Scheduler, so nothing has to stay awake.
 - The web build is hosted on Firebase Hosting; Android and iOS builds go through EAS (both from `roundup-ui`).
 - Rough hosting cost ≈ $30/month; the Google Places API is the larger variable cost.

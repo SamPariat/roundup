@@ -19,18 +19,19 @@ import (
 	"github.com/SamPariat/roundup/shared/server"
 	"github.com/SamPariat/roundup/shared/userclient"
 	"github.com/gofiber/fiber/v3"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
 
-// main wires venue-service: Google Places behind the Redis cache, Postgres
-// for favorites and history, and user-service for squad membership, then
-// serves the routes until shutdown.
+// maxCacheEntries bounds the in-process cache, so its memory has a ceiling
+// however many distinct searches arrive. An entry is a URL or a few KB of JSON.
+const maxCacheEntries = 10_000
+
+// main wires venue-service: Google Places behind an in-process cache,
+// Postgres for favorites and history, and user-service for squad membership,
+// then serves the routes until shutdown.
 func main() {
 	cfg := config.Load()
 	log := logger.New(api.VenueService, cfg.LogLevel)
-
-	redisClient := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
 
 	pool, err := postgres.Connect(context.Background(), cfg.PostgresDSN)
 	if err != nil {
@@ -40,7 +41,7 @@ func main() {
 	venueRepo := persistence.NewPostgresVenueRepository(pool)
 
 	placeProvider := places.NewGooglePlacesAdapter(places.BaseURL, cfg.GoogleMapsAPIKey)
-	venueCache := cache.NewRedisCacheAdapter(redisClient, cache.DefaultTTL, log)
+	venueCache := cache.NewMemoryCache(cache.DefaultTTL, maxCacheEntries, log)
 	squadDirectory := userclient.NewUserServiceClient(cfg.UserServiceURL)
 
 	venueUC := application.NewVenueUseCase(placeProvider, venueCache)
@@ -63,5 +64,5 @@ func main() {
 	}
 
 	pool.Close()
-	_ = redisClient.Close()
+	venueCache.Close()
 }

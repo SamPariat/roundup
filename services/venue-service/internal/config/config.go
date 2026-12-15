@@ -20,9 +20,6 @@ type Config struct {
 	// PostgresDSN is the full Postgres connection string. Required.
 	PostgresDSN string
 
-	// RedisAddr is the Redis server address. Defaults to localhost:6379.
-	RedisAddr string
-
 	// GoogleMapsAPIKey is the Google key with Places API (New) enabled. Required.
 	GoogleMapsAPIKey string
 
@@ -45,7 +42,6 @@ func Load() *Config {
 		Env:              appEnv,
 		Port:             env.Get(env.KeyPort, api.VenuePort),
 		PostgresDSN:      env.Require(env.KeyPostgresDSN),
-		RedisAddr:        env.Get("REDIS_ADDR", "localhost:6379"),
 		GoogleMapsAPIKey: env.Require("GOOGLE_MAPS_API_KEY"),
 		UserServiceURL:   env.Require("USER_SERVICE_URL"),
 		LogLevel:         env.Get(env.KeyLogLevel, env.DefaultLogLevel),

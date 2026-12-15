@@ -25,7 +25,8 @@ type PlaceProvider interface {
 	PhotoURL(ctx context.Context, reference string, maxWidth int) (string, error)
 }
 
-// VenueCache abstracts the caching layer (Redis, in-memory, etc.).
+// VenueCache abstracts the caching layer, so the store behind it can change
+// without touching the use cases.
 // All cache operations are best-effort — callers ignore their errors.
 // Getters return nil, nil on a miss.
 type VenueCache interface {

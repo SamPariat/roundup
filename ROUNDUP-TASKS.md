@@ -56,7 +56,7 @@
 ### Docker Compose — local services
 
 - [x] Add PostgreSQL container (one per service, separate ports)
-- [x] Add Redis container (local venue cache only)
+- [x] Remove Redis from Docker Compose and every env example (the venue cache is in-process)
 - [x] Set up Docker networking so all services can communicate
 - [ ] Add health checks to all containers
 
@@ -75,7 +75,7 @@
 
 ### GCP production setup
 
-Cloud Run in asia-south1, every service scales to zero (no min-instances; cold starts are fine). One Cloud SQL instance with one database per service. No Memorystore at launch: the venue cache is best-effort, so venue-service runs without Redis.
+Cloud Run in asia-south1, every service scales to zero (no min-instances; cold starts are fine). One Cloud SQL instance with one database per service. No Memorystore: the venue cache is in-process, per instance, so it empties on a cold start.
 
 - [ ] Create GCP project
 - [ ] Enable Cloud Run, Cloud SQL, Artifact Registry and Secret Manager APIs
@@ -392,7 +392,6 @@ No database and no domain logic. It calls each service's idempotent `/internal/v
 - [x] `go mod init github.com/SamPariat/roundup/services/venue-service`
 - [x] Add `gofiber/fiber/v3`
 - [x] Places API (New) over plain HTTP (no Google client library)
-- [x] Add `redis/go-redis/v9`
 - [x] Write `Dockerfile`
 
 ### Google Places integration
@@ -406,10 +405,10 @@ No database and no domain logic. It calls each service's idempotent `/internal/v
 - [x] Paging with Google's `nextPageToken` as the cursor (20 per page, 60 per search)
 - [ ] Structured opening hours / open-status labels / distance: kept in the same stash
 
-### Redis cache layer
+### In-memory cache layer
 
-- [x] `internal/adapters/cache/redis_cache_adapter.go` — implements `domain.VenueCache`, best-effort (errors logged, never returned)
-- [x] Search key `venue:search:v1:{lat}:{lng}:{radius}:{query}:{type}:{pageToken}` and detail key `venue:detail:v1:{placeID}`, both 10 min TTL (`cache.DefaultTTL`)
+- [x] In-memory venue cache (Redis removed): `internal/adapters/cache/memory_cache.go` — `MemoryCache` implements `domain.VenueCache`, 10 min TTL per entry, bounded entry count that evicts the soonest-to-expire entry when full, background sweep of expired entries stopped on shutdown, values stored as JSON so callers get independent copies; per instance, so it empties on scale-to-zero
+- [x] Search key `venue:search:v1:{lat}:{lng}:{radius}:{query}:{type}:{pageToken}` and detail key `venue:detail:v1:{placeID}`, both 10 min TTL
 - [x] On a cache miss, fetch from Google, then cache
 
 ### Database schema
