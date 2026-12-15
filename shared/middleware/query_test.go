@@ -53,6 +53,12 @@ func TestLoggingRedactsSensitiveQueryKeys(t *testing.T) {
 	assert.Equal(t, map[string]any{"code": redacted, "refreshToken": redacted}, lines.req["query"])
 }
 
+func TestLoggingMasksPhoneQueryKeys(t *testing.T) {
+	lines := getLogged(t, "/venues?phone=%2B919876543210")
+
+	assert.Equal(t, map[string]any{"phone": "*********3210"}, lines.req["query"])
+}
+
 func TestLoggingKeepsLongQueryValuesWhole(t *testing.T) {
 	cursor := strings.Repeat("x", 4<<10)
 	lines := getLogged(t, "/venues?cursor="+cursor)
