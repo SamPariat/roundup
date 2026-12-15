@@ -335,7 +335,9 @@ Services in Docker read the same `services/*/.env.<APP_ENV>` files as native run
 make services-up && make metrics-up
 ```
 
-Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit) and opens on the request rate, error rate and p95 latency dashboard. Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make metrics-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private on Cloud Run and always serve it.
+Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit) and opens on the **Roundup services** dashboard: request rate, 5xx rate, p95/p99 latency, up and instances per service, a per-route table, gateway 502s, and CPU, memory, heap, goroutines and GC. Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make metrics-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private on Cloud Run and always serve it.
+
+![Roundup services dashboard in Grafana](assets/screenshots/grafana-roundup-services.png)
 
 ### Running a service locally (outside Docker)
 
