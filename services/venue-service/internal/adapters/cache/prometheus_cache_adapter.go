@@ -26,9 +26,13 @@ const (
 // so building more than one adapter (one per test) reuses it instead of
 // panicking on a duplicate registration. There is no service label:
 // Prometheus adds the scrape job's name to every series.
+//
+// The name is generic and the cache is a label, so a second service's cache
+// adds series to the same metric and dashboards need no new queries.
 var lookupsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
-	Name: "venue_cache_lookups_total",
-	Help: "Venue cache lookups, by kind (nearby, detail, photo) and result (hit, miss, error).",
+	Name:        "cache_lookups_total",
+	Help:        "Cache lookups, by cache, kind (nearby, detail, photo) and result (hit, miss, error).",
+	ConstLabels: prometheus.Labels{"cache": "venue"},
 }, []string{"kind", "result"})
 
 // PrometheusCacheAdapter implements domain.VenueCache by counting the hits,

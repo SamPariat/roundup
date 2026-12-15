@@ -418,7 +418,7 @@ The `MemoryCacheAdapter` implements `domain.VenueCache` in process: every entry 
 
 Every key is namespaced under `venue:` so the three kinds of entry never collide. The TTL is `cache.DefaultTTL`, passed to `NewMemoryCacheAdapter` in `main.go` and applied to every write.
 
-`main.go` wraps the memory cache in `PrometheusCacheAdapter`, which counts hits and misses (`venue_cache_lookups_total`) through the `VenueCache` port, so any cache store gets metrics.
+`main.go` wraps the memory cache in `PrometheusCacheAdapter`, which counts hits and misses (`cache_lookups_total{cache="venue"}`) through the `VenueCache` port, so any cache store gets metrics.
 
 ### Cache Miss Flow
 
