@@ -91,7 +91,7 @@ Cloud Run in asia-south1, every service scales to zero (no min-instances; cold s
 - [x] Graceful shutdown on SIGTERM and panic recovery on every service (`shared/server.Run`, `shared/middleware.Recover`)
 - [x] Structured request/response logs with the gateway's request ID on every service
 
-- [x] Self-hosted Prometheus + Grafana in local compose (`observability` profile, `make observability-up`)
+- [x] Self-hosted Prometheus + Grafana in local compose (`observability` profile, started by `make services-up`)
 - [x] Self-hosted Loki + Alloy in local compose: search logs by request ID in Grafana
 - [x] Set up Prometheus metrics endpoint per service
 - [x] Create Grafana dashboards — Roundup services in four rows (Overview open; HTTP status, Traffic and latency, Memory and runtime collapsed) covering request rate, 5xx rate and p95 latency per service
