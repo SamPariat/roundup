@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -83,6 +84,72 @@ func TestLoggingRecordsRequestFields(t *testing.T) {
 	assert.Equal(t, "/venues", lines.resp["path"])
 	assert.EqualValues(t, fiber.StatusOK, lines.resp["status"])
 	assert.Contains(t, lines.resp, "latency")
+}
+
+// TestLoggingStatusWhenTheChainReturnsAnError covers requests whose status is
+// set by Fiber's error handler, after Logging has returned: they must be
+// logged with the status the client gets, not the 200 still in the response.
+func TestLoggingStatusWhenTheChainReturnsAnError(t *testing.T) {
+	modes := map[string]struct {
+		mode        LogMode
+		statusField string
+	}{
+		"full":   {LogFull, "status"},
+		"access": {LogAccess, "downstreamStatus"},
+	}
+
+	cases := map[string]struct {
+		path      string
+		status    int
+		level     string
+		withError bool
+	}{
+		"unknown path":   {"/nope", fiber.StatusNotFound, "info", true},
+		"returned error": {"/boom", fiber.StatusInternalServerError, "error", true},
+	}
+
+	for modeName, m := range modes {
+		for name, tc := range cases {
+			t.Run(modeName+"/"+name, func(t *testing.T) {
+				app, logLine := newLoggedApp(t, m.mode)
+				app.Get("/boom", func(fiber.Ctx) error {
+					return errors.New("db down")
+				})
+
+				resp, err := app.Test(httptest.NewRequest("GET", tc.path, nil))
+				require.NoError(t, err)
+				require.Equal(t, tc.status, resp.StatusCode)
+
+				line := logLine().resp
+				assert.EqualValues(t, tc.status, line[m.statusField])
+				assert.Equal(t, tc.level, line["level"])
+				assert.Equal(t, tc.withError, line["error"] != nil, "the returned error is on the line")
+			})
+		}
+	}
+}
+
+// TestLoggingSkipsMetricsScrapes keeps Prometheus' scrape of MetricsPath,
+// every 15s on every service, out of the logs.
+func TestLoggingSkipsMetricsScrapes(t *testing.T) {
+	for name, mode := range map[string]LogMode{"full": LogFull, "access": LogAccess} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+
+			core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zap.InfoLevel)
+
+			app := fiber.New()
+			app.Use(Logging(zap.New(core), mode))
+			app.Get(MetricsPath, func(c fiber.Ctx) error {
+				return c.SendString("# metrics")
+			})
+
+			resp, err := app.Test(httptest.NewRequest("GET", MetricsPath, nil))
+			require.NoError(t, err)
+			require.Equal(t, fiber.StatusOK, resp.StatusCode)
+			assert.Empty(t, buf.String())
+		})
+	}
 }
 
 // postJSON sends body as a JSON POST to /echo, which replies with resp, and

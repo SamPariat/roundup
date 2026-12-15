@@ -328,6 +328,14 @@ docker compose --profile services down
 
 Services in Docker read the same `services/*/.env.<APP_ENV>` files as native runs (`make services-up APP_ENV=prod` for prod; beta by default); `docker-compose.yml` only swaps `localhost` addresses for container names. Docker and native runs use the same ports, so run `make services-down` before `make *-run`.
 
+### Metrics
+
+```bash
+make services-up && make metrics-up
+```
+
+Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit) and opens on the request rate, error rate and p95 latency dashboard. Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make metrics-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private on Cloud Run and always serve it.
+
 ### Running a service locally (outside Docker)
 
 <details>

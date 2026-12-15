@@ -21,12 +21,12 @@ roundup/
 │   ├── domainerr/                        # wrap a service's sentinel errors with context, errors.Is still matches
 │   ├── env/                              # .env.<APP_ENV> loading + typed getters
 │   ├── logger/                           # zap logger factory
-│   ├── middleware/                       # RequestID, Logging, Recover, UserID (Fiber)
+│   ├── middleware/                       # RequestID, Metrics, Logging, Recover, UserID (Fiber)
 │   ├── pagination/                       # cursor pagination
 │   ├── phone/                            # phone number normalisation
 │   ├── postgres/                         # pool setup + Postgres error helpers
 │   ├── response/                         # JSON response envelope
-│   ├── server/                           # Run: health/ready probes, graceful shutdown
+│   ├── server/                           # Run: health/ready probes, /metrics, graceful shutdown
 │   ├── serviceclient/                    # HTTP client for service-to-service calls
 │   └── userclient/                       # user-service client: squad members (with role) and squads
 │
@@ -52,7 +52,8 @@ roundup/
 │   └── admin-service/                    # planned
 │
 ├── go.work                               # Go workspace — lists every service + shared
-├── docker-compose.yml                    # one Postgres per service and the services (`services` profile)
+├── docker-compose.yml                    # one Postgres per service and the services (`services` and `observability` profiles)
+├── observability/                        # local metrics: prometheus/ scrape config, grafana/ provisioning + dashboards
 ├── Makefile                              # convenience commands
 ├── .golangci.yml
 ├── .editorconfig

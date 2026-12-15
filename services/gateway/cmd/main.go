@@ -20,7 +20,7 @@ func main() {
 	log := logger.New(api.Gateway, cfg.LogLevel)
 
 	app := fiber.New()
-	app.Use(middleware.GenerateRequestID(), middleware.Logging(log, middleware.LogAccess), middleware.Recover(log))
+	app.Use(middleware.GenerateRequestID(), middleware.Metrics(), middleware.Logging(log, middleware.LogAccess), middleware.Recover(log))
 	app.Use(gatewaymw.StripIdentity())
 	app.Use(gatewaymw.CORS(cfg.CORSAllowedOrigins))
 
@@ -34,7 +34,12 @@ func main() {
 		transporthttp.RegisterDocs(app)
 	}
 
-	log.Info("starting "+api.Gateway, zap.String("env", cfg.Env), zap.String("port", cfg.Port))
+	if cfg.MetricsEnabled {
+		server.Metrics(app)
+	}
+
+	log.Info("starting "+api.Gateway, zap.String("env", cfg.Env), zap.String("port", cfg.Port),
+		zap.Bool("docs", cfg.DocsEnabled), zap.Bool("metrics", cfg.MetricsEnabled))
 
 	if err := server.Run(app, cfg.Port, log); err != nil {
 		log.Error("server exited with error", zap.Error(err))

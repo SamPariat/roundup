@@ -39,10 +39,25 @@ const (
 // onto one line, with sensitive keys redacted (see redact). Non-JSON bodies
 // (e.g. streamed files) are never read.
 func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
+	handler := fullLog(log)
 	if mode == LogAccess {
-		return accessLog(log)
+		handler = accessLog(log)
 	}
 
+	// Prometheus scrapes MetricsPath every 15s on every service: logging it
+	// would bury real traffic.
+	return func(c fiber.Ctx) error {
+		if c.Path() == MetricsPath {
+			return c.Next()
+		}
+
+		return handler(c)
+	}
+}
+
+// fullLog is Logging in LogFull: a request line and a response line per
+// request, with the JSON bodies.
+func fullLog(log *zap.Logger) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		start := time.Now()
 		base := []zap.Field{
@@ -63,7 +78,7 @@ func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
 
 		err := c.Next()
 
-		status := c.Response().StatusCode()
+		status := statusOf(c, err)
 		fields := append(base[:len(base):len(base)],
 			zap.Int("status", status),
 			zap.Duration("latency", time.Since(start)),
@@ -75,7 +90,7 @@ func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
 			fields = append(fields, bodyField("respBody", c.Response().Body()))
 		}
 
-		logCompleted(log, c, "response", status, fields)
+		logCompleted(log, c, "response", status, err, fields)
 
 		return err
 	}
@@ -88,8 +103,8 @@ func accessLog(log *zap.Logger) fiber.Handler {
 		start := time.Now()
 		err := c.Next()
 
-		status := c.Response().StatusCode()
-		logCompleted(log, c, "access", status, accessFields(c, status, time.Since(start)))
+		status := statusOf(c, err)
+		logCompleted(log, c, "access", status, err, accessFields(c, status, time.Since(start)))
 
 		return err
 	}
@@ -127,11 +142,14 @@ func accessFields(c fiber.Ctx, status int, took time.Duration) []zap.Field {
 	return fields
 }
 
-// logCompleted writes the line for a completed request, with the error saved
-// by response.Error if any, at error level for a 5xx.
-func logCompleted(log *zap.Logger, c fiber.Ctx, msg string, status int, fields []zap.Field) {
+// logCompleted writes the line for a completed request at error level for a
+// 5xx, with the error saved by response.Error, or else the one the chain
+// returned to Fiber's error handler (an unmatched route, a handler's error).
+func logCompleted(log *zap.Logger, c fiber.Ctx, msg string, status int, err error, fields []zap.Field) {
 	if handlerErr := response.ErrorFrom(c); handlerErr != nil {
 		fields = append(fields, zap.Error(handlerErr))
+	} else if err != nil {
+		fields = append(fields, zap.Error(err))
 	}
 
 	if status >= fiber.StatusInternalServerError {
