@@ -45,8 +45,9 @@ func main() {
 	squadUC := application.NewSquadUseCase(squadRepo, userRepo, authorizer)
 
 	app := fiber.New()
-	app.Use(middleware.RequestID(), middleware.Logging(log, middleware.LogFull), middleware.Recover(log))
+	app.Use(middleware.RequestID(), middleware.Metrics(), middleware.Logging(log, middleware.LogFull), middleware.Recover(log))
 	server.Health(app, log, map[string]server.Check{"postgres": pool.Ping})
+	server.Metrics(app)
 	transporthttp.RegisterRoutes(app, &transporthttp.Handlers{
 		User:        transporthttp.NewUserHandler(userUC),
 		DeviceToken: transporthttp.NewDeviceTokenHandler(deviceTokenUC),

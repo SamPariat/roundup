@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,6 +58,29 @@ func TestReady(t *testing.T) {
 			assert.Contains(t, string(body), tt.wantBody)
 		})
 	}
+}
+
+func TestMetricsServesTheDefaultRegistry(t *testing.T) {
+	app := fiber.New()
+	app.Use(middleware.Metrics())
+	Metrics(app)
+	app.Get("/venues", func(c fiber.Ctx) error {
+		return c.SendStatus(fiber.StatusOK)
+	})
+
+	_, err := app.Test(httptest.NewRequest("GET", "/venues", nil))
+	require.NoError(t, err)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/metrics", nil))
+	require.NoError(t, err)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, string(body), `http_requests_total{method="GET",route="/venues",status="200"}`)
+	assert.Contains(t, string(body), "go_goroutines", "runtime metrics come with the default registry")
+	assert.NotContains(t, string(body), `route="/metrics"`, "scrapes are not counted")
 }
 
 func TestRunDrainsInFlightRequestOnSIGTERM(t *testing.T) {
