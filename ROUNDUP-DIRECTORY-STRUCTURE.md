@@ -34,8 +34,7 @@ roundup/
 │   └── setup.sh                          # first-time dev environment setup (`make setup`)
 │
 ├── assets/
-│   ├── brand/                            # logo, banner and mark files
-│   └── screenshots/                      # README images, e.g. the Grafana dashboard
+│   └── brand/                            # logo, banner and mark files
 │
 ├── services/                             # every service is Go — see template below
 │   ├── gateway/                          # built
