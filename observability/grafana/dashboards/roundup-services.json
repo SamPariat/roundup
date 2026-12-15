@@ -18,7 +18,20 @@
   "timepicker": {},
   "fiscalYearStartMonth": 0,
   "liveNow": false,
-  "links": [],
+  "links": [
+    {
+      "type": "link",
+      "title": "Request logs",
+      "url": "/d/roundup-request-logs",
+      "icon": "doc",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": [],
+      "tooltip": "Search logs by request ID"
+    }
+  ],
   "annotations": {
     "list": [
       {

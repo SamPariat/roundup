@@ -19,8 +19,8 @@ export APP_ENV
 	services-up \
 	services-down \
 	services-logs \
-	metrics-up \
-	metrics-down \
+	observability-up \
+	observability-down \
 	jwt-keys \
 	auth-migrate-up \
 	auth-migrate-down \
@@ -77,14 +77,15 @@ services-down:
 services-logs:
 	docker compose --profile services logs -f gateway auth-service event-service venue-service user-service
 
-# Starts Prometheus (http://localhost:9090) and Grafana (http://localhost:3000)
-# from the compose "observability" profile. They scrape the services by container
-# name, so run `make services-up` first; `make *-run` services show as down.
-metrics-up:
+# Starts Grafana (http://localhost:3000), Prometheus (http://localhost:9090) and
+# Loki (searched through Grafana) from the compose "observability" profile. They
+# read the services by container name, so run `make services-up` first;
+# `make *-run` services show as down and ship no logs.
+observability-up:
 	docker compose --profile observability up -d
 
-metrics-down:
-	docker compose --profile observability stop prometheus grafana
+observability-down:
+	docker compose --profile observability stop prometheus grafana loki alloy
 
 # Generates an Ed25519 keypair for access tokens: the private key goes to
 # auth-service (signs), the public key to the gateway (verifies). Run after
