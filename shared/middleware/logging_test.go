@@ -129,6 +129,29 @@ func TestLoggingStatusWhenTheChainReturnsAnError(t *testing.T) {
 	}
 }
 
+// TestLoggingSkipsMetricsScrapes keeps Prometheus' scrape of MetricsPath,
+// every 15s on every service, out of the logs.
+func TestLoggingSkipsMetricsScrapes(t *testing.T) {
+	for name, mode := range map[string]LogMode{"full": LogFull, "access": LogAccess} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+
+			core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&buf), zap.InfoLevel)
+
+			app := fiber.New()
+			app.Use(Logging(zap.New(core), mode))
+			app.Get(MetricsPath, func(c fiber.Ctx) error {
+				return c.SendString("# metrics")
+			})
+
+			resp, err := app.Test(httptest.NewRequest("GET", MetricsPath, nil))
+			require.NoError(t, err)
+			require.Equal(t, fiber.StatusOK, resp.StatusCode)
+			assert.Empty(t, buf.String())
+		})
+	}
+}
+
 // postJSON sends body as a JSON POST to /echo, which replies with resp, and
 // returns the lines Logging wrote in mode.
 func postJSON(t *testing.T, mode LogMode, body, resp string) loggedLines {

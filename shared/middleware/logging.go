@@ -39,10 +39,25 @@ const (
 // onto one line, with sensitive keys redacted (see redact). Non-JSON bodies
 // (e.g. streamed files) are never read.
 func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
+	handler := fullLog(log)
 	if mode == LogAccess {
-		return accessLog(log)
+		handler = accessLog(log)
 	}
 
+	// Prometheus scrapes MetricsPath every 15s on every service: logging it
+	// would bury real traffic.
+	return func(c fiber.Ctx) error {
+		if c.Path() == MetricsPath {
+			return c.Next()
+		}
+
+		return handler(c)
+	}
+}
+
+// fullLog is Logging in LogFull: a request line and a response line per
+// request, with the JSON bodies.
+func fullLog(log *zap.Logger) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		start := time.Now()
 		base := []zap.Field{
