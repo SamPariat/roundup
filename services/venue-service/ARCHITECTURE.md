@@ -19,7 +19,7 @@ The venue-service wraps Google Places API (New) but must allow swapping the prov
 │  transport/http/     │           │  adapters/places/         │
 │    VenueHandler      │           │    GooglePlacesAdapter    │ ◄─ implements PlaceProvider
 │    FavoriteHandler   │           │  adapters/cache/          │
-│    HistoryHandler    │           │    MemoryCache            │ ◄─ implements VenueCache
+│    HistoryHandler    │           │    MemoryCacheAdapter     │ ◄─ implements VenueCache
 │    router.go (Fiber) │           │  adapters/persistence/    │
 │                      │           │    PostgresVenueRepository│ ◄─ implements VenueRepository
 └──────────┬───────────┘           └───────────────────────────┘
@@ -76,7 +76,7 @@ services/venue-service/
 │   │   ├── places/
 │   │   │   └── google_maps_adapter.go   # implements domain.PlaceProvider
 │   │   ├── cache/
-│   │   │   └── memory_cache.go           # implements domain.VenueCache
+│   │   │   └── memory_cache_adapter.go   # implements domain.VenueCache
 │   │   └── persistence/
 │   │       ├── postgres_venue_repository.go  # implements domain.VenueRepository
 │   │       └── db/                      # sqlc-generated (db.go, models.go, *.sql.go)
@@ -256,7 +256,7 @@ type VisitSummary struct {
 | Adapter | File | Implements |
 |---|---|---|
 | `GooglePlacesAdapter` | `adapters/places/google_places_adapter.go` (plain HTTP to `places.googleapis.com/v1`) | `domain.PlaceProvider` |
-| `MemoryCache` | `adapters/cache/memory_cache.go` | `domain.VenueCache` |
+| `MemoryCacheAdapter` | `adapters/cache/memory_cache_adapter.go` | `domain.VenueCache` |
 | `PostgresVenueRepository` | `adapters/persistence/postgres_venue_repository.go` | `domain.VenueRepository` |
 | `userclient.UserServiceClient` | `shared/userclient` (shared with every service that checks squad membership) | `domain.SquadDirectory` |
 
@@ -276,7 +276,7 @@ pool, err := postgres.Connect(ctx, cfg.PostgresDSN) // shared/postgres — pings
 // 3. Driven adapters
 venueRepo      := persistence.NewPostgresVenueRepository(pool)
 placeProvider  := places.NewGooglePlacesAdapter(cfg.GoogleMapsAPIKey)
-venueCache     := cache.NewMemoryCache(...)
+venueCache     := cache.NewMemoryCacheAdapter(...)
 squadDirectory := userclient.NewUserServiceClient(cfg.UserServiceURL) // shared/userclient
 
 // 4. Use-cases (depend on ports, not concrete adapters)
@@ -377,8 +377,8 @@ Library errors are translated into domain sentinels at the adapter boundary. The
 | `PostgresVenueRepository` | unique violation (`postgres.IsUniqueViolation`) | `domain.ErrAlreadySaved` |
 | `PostgresVenueRepository` | favorite does not exist on remove | `domain.ErrNotSaved` |
 | `PostgresVenueRepository` | unique violation on visits | `domain.ErrVisitAlreadyRecorded` |
-| `MemoryCache` | missing or expired key | `nil` return — a cache miss, not an error |
-| `MemoryCache` | value that will not marshal or unmarshal as JSON | logged with zap, swallowed (best-effort) |
+| `MemoryCacheAdapter` | missing or expired key | `nil` return — a cache miss, not an error |
+| `MemoryCacheAdapter` | value that will not marshal or unmarshal as JSON | logged with zap, swallowed (best-effort) |
 | `GooglePlacesAdapter` | 404, or 400 for an unparseable ID, on details | `domain.ErrVenueNotFound` |
 | `GooglePlacesAdapter` | 404 or 400 on a photo, or a reference it did not issue | `domain.ErrPhotoNotFound`; `PhotoURLs` leaves that photo out |
 | `GooglePlacesAdapter` | 400 on search (a stale cursor, an unknown type) | `domain.ErrInvalidSearch` |
@@ -407,7 +407,7 @@ request ──► RequestID ──► Logging ──► [UserID — squad routes
 
 ## Caching Strategy
 
-The `MemoryCache` implements `domain.VenueCache` in process: every entry expires after 10 minutes, the entry count is bounded (the soonest-to-expire entry is evicted when full), and a background sweep drops expired entries until shutdown. Values are stored as JSON so callers get independent copies. The cache is per instance, so it empties on scale-to-zero and cold starts. All cache operations are best-effort — see Key Design Rule 5.
+The `MemoryCacheAdapter` implements `domain.VenueCache` in process: every entry expires after 10 minutes and is deleted when read after that, and the entry count is bounded (a full cache drops its expired entries, then evicts the soonest-to-expire one). Values are stored as JSON so callers get independent copies. The cache is per instance, so it empties on scale-to-zero and cold starts. All cache operations are best-effort — see Key Design Rule 5.
 
 | Data | Key | TTL |
 |---|---|---|
@@ -415,7 +415,7 @@ The `MemoryCache` implements `domain.VenueCache` in process: every entry expires
 | Venue detail | `venue:detail:v1:{placeID}` | 10 min |
 | Photo URL | `venue:photo:v1:{width}:{reference}` | 10 min |
 
-Every key is namespaced under `venue:` so the three kinds of entry never collide. The TTL is `cache.DefaultTTL`, passed to `NewMemoryCache` in `main.go` and applied to every write.
+Every key is namespaced under `venue:` so the three kinds of entry never collide. The TTL is `cache.DefaultTTL`, passed to `NewMemoryCacheAdapter` in `main.go` and applied to every write.
 
 ### Cache Miss Flow
 
@@ -444,7 +444,7 @@ There is no active invalidation — entries expire via TTL. Values are stored as
 | `domain/` | Unit | Pure structs and error constructors | None |
 | `application/` | Unit | Hand-rolled fakes implementing `PlaceProvider`, `VenueCache`, `VenueRepository` | None |
 | `adapters/places/` | Unit | Response-mapping tests in `google_maps_adapter_test.go` | None |
-| `adapters/cache/` | Unit | `MemoryCache` TTL, eviction, sweep and copy semantics in `memory_cache_test.go` | None |
+| `adapters/cache/` | Unit | `MemoryCacheAdapter` TTL, eviction and copy semantics in `memory_cache_adapter_test.go` | None |
 | `adapters/persistence/` | Integration (future) | Real Postgres | Docker |
 | `transport/http/` | Unit (future) | `fiber.Test()` with use-cases backed by fakes | None |
 
@@ -455,7 +455,7 @@ Unit tests live alongside source (`venue_usecase_test.go` next to `venue_usecase
 ## Lifecycle
 
 - `GET /health` is liveness and never touches dependencies. `GET /ready` pings Postgres only: the cache is in-process and the use case ignores its errors, so it never makes the service unready.
-- On SIGTERM/SIGINT, `shared/server.Run` stops accepting connections and waits up to 8s for in-flight requests, then `main` stops the cache sweep and closes the pool.
+- On SIGTERM/SIGINT, `shared/server.Run` stops accepting connections and waits up to 8s for in-flight requests, then `main` closes the pool.
 - `shared/middleware.Recover` turns a handler panic into a logged 500.
 
 ## Squad Membership Check

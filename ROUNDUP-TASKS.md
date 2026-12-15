@@ -408,7 +408,7 @@ No database and no domain logic. It calls each service's idempotent `/internal/v
 
 ### In-memory cache layer
 
-- [x] In-memory venue cache (Redis removed): `internal/adapters/cache/memory_cache.go` — `MemoryCache` implements `domain.VenueCache`, 10 min TTL per entry, bounded entry count that evicts the soonest-to-expire entry when full, background sweep of expired entries stopped on shutdown, values stored as JSON so callers get independent copies; per instance, so it empties on scale-to-zero
+- [x] In-memory venue cache (Redis removed): `internal/adapters/cache/memory_cache_adapter.go` — `MemoryCacheAdapter` implements `domain.VenueCache`, 10 min TTL per entry (expired entries are deleted when read), bounded entry count that evicts the soonest-to-expire entry when full, values stored as JSON so callers get independent copies; per instance, so it empties on scale-to-zero
 - [x] Search key `venue:search:v1:{lat}:{lng}:{radius}:{query}:{type}:{pageToken}` and detail key `venue:detail:v1:{placeID}`, both 10 min TTL
 - [x] On a cache miss, fetch from Google, then cache
 

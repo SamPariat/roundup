@@ -41,7 +41,7 @@ func main() {
 	venueRepo := persistence.NewPostgresVenueRepository(pool)
 
 	placeProvider := places.NewGooglePlacesAdapter(places.BaseURL, cfg.GoogleMapsAPIKey)
-	venueCache := cache.NewMemoryCache(cache.DefaultTTL, maxCacheEntries, log)
+	venueCache := cache.NewMemoryCacheAdapter(cache.DefaultTTL, maxCacheEntries, log)
 	squadDirectory := userclient.NewUserServiceClient(cfg.UserServiceURL)
 
 	venueUC := application.NewVenueUseCase(placeProvider, venueCache)
@@ -65,5 +65,4 @@ func main() {
 	}
 
 	pool.Close()
-	venueCache.Close()
 }
