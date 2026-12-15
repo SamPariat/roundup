@@ -11,11 +11,14 @@ import (
 const redacted = "[REDACTED]"
 
 // sensitiveKeys are JSON keys whose values must never reach the logs: the
-// OTP code and the tokens that would let a log reader act as the user.
+// OTP code, the tokens that would let a log reader act as the user, and
+// personal phone numbers (a user's own, and the contacts they upload).
 var sensitiveKeys = map[string]struct{}{
 	"code":         {},
 	"accessToken":  {},
 	"refreshToken": {},
+	"phone":        {},
+	"phones":       {},
 }
 
 // redact returns b as compact JSON with the value of every sensitive key, at

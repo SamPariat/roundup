@@ -152,6 +152,21 @@ func TestLoggingSkipsMetricsScrapes(t *testing.T) {
 	}
 }
 
+// TestLoggingRedactsPhoneNumbers hides a user's phone and the whole list of
+// contacts they upload; a venue's public phoneNumber stays.
+func TestLoggingRedactsPhoneNumbers(t *testing.T) {
+	lines := postJSON(t, LogFull,
+		`{"phones":["+919876543210","+14155550123"]}`,
+		`{"data":{"phone":"+919876543210","phoneNumber":"+91 80 4000 0000"}}`,
+	)
+
+	assert.Equal(t, map[string]any{"phones": redacted}, lines.req["reqBody"])
+	assert.Equal(t,
+		map[string]any{"data": map[string]any{"phone": redacted, "phoneNumber": "+91 80 4000 0000"}},
+		lines.resp["respBody"],
+	)
+}
+
 // postJSON sends body as a JSON POST to /echo, which replies with resp, and
 // returns the lines Logging wrote in mode.
 func postJSON(t *testing.T, mode LogMode, body, resp string) loggedLines {
@@ -173,9 +188,9 @@ func postJSON(t *testing.T, mode LogMode, body, resp string) loggedLines {
 }
 
 func TestLoggingAddsCompactedBodies(t *testing.T) {
-	lines := postJSON(t, LogFull, "{\n  \"phone\": \"+919876543210\"\n}", `{"success":true}`)
+	lines := postJSON(t, LogFull, "{\n  \"name\": \"Friday drinks\"\n}", `{"success":true}`)
 
-	assert.Equal(t, map[string]any{"phone": "+919876543210"}, lines.req["reqBody"])
+	assert.Equal(t, map[string]any{"name": "Friday drinks"}, lines.req["reqBody"])
 	assert.Equal(t, map[string]any{"success": true}, lines.resp["respBody"])
 	assert.NotContains(t, lines.req, "respBody")
 	assert.NotContains(t, lines.resp, "reqBody")
@@ -226,7 +241,7 @@ func TestLoggingRedactsSensitiveKeys(t *testing.T) {
 		`{"data":[{"accessToken":"a","refreshToken":{"v":"r"},"userID":"u"}]}`,
 	)
 
-	assert.Equal(t, map[string]any{"phone": "+919876543210", "code": redacted}, lines.req["reqBody"])
+	assert.Equal(t, map[string]any{"phone": redacted, "code": redacted}, lines.req["reqBody"])
 	assert.Equal(t,
 		map[string]any{"data": []any{map[string]any{"accessToken": redacted, "refreshToken": redacted, "userID": "u"}}},
 		lines.resp["respBody"],
