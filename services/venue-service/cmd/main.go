@@ -13,6 +13,7 @@ import (
 	"github.com/SamPariat/roundup/services/venue-service/internal/config"
 	transporthttp "github.com/SamPariat/roundup/services/venue-service/internal/transport/http"
 	"github.com/SamPariat/roundup/shared/api"
+	"github.com/SamPariat/roundup/shared/cgroup"
 	"github.com/SamPariat/roundup/shared/logger"
 	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/postgres"
@@ -39,6 +40,7 @@ func main() {
 	}
 
 	postgres.Metrics(pool)
+	cgroup.Metrics()
 
 	venueRepo := persistence.NewPostgresVenueRepository(pool)
 

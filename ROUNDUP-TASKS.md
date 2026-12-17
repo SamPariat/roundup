@@ -94,7 +94,8 @@ Cloud Run in asia-south1, every service scales to zero (no min-instances; cold s
 - [x] Self-hosted Prometheus + Grafana in local compose (`observability` profile, started by `make services-up`)
 - [x] Self-hosted Loki + Alloy in local compose: search logs by request ID in Grafana
 - [x] Set up Prometheus metrics endpoint per service
-- [x] Create Grafana dashboards — Roundup services in five rows (Overview open; HTTP status, Traffic and latency, Memory and runtime, Database and cache collapsed) covering request rate, 5xx rate and p95 latency per service
+- [x] Create Grafana dashboards — Roundup services in seven rows: Service health (open: gateway requests, 5xx and p95, avg req/s, p95 and 5xx gauges per app, Go version, uptime) and collapsed Requests by app and Requests by endpoint with the same panels (rate by status class, rate per app or endpoint, 2xx/3xx/4xx/5xx area graphs, counts table with a bar per 2xx/3xx/4xx/5xx cell, latency p50/p95/p99 lines; endpoints filtered by a `$route` variable), Memory (heap, RSS, RSS vs container limit), Runtime (CPU, goroutines, GC, file descriptors, with gauges), Database pool (in-use % gauges, in use vs idle per service), Cache (hit-rate gauges); restart annotations; per-service panels link to Request logs
+- [x] Container memory from the cgroup (`shared/cgroup`): `cgroup_memory_usage_bytes`, `cgroup_memory_working_set_bytes` (usage minus inactive file cache, what the OOM killer weighs) and `cgroup_memory_limit_bytes`; the limit comes from the deployment and is absent locally
 - [x] DB pool metrics (pgxpool) on every DB service (`shared/postgres/metrics.go`)
 - [x] Venue cache hit/miss metrics (`PrometheusCacheAdapter`)
 - [ ] Configure alert — error rate > 1% for 5min → Discord

@@ -13,6 +13,7 @@ import (
 	"github.com/SamPariat/roundup/services/auth-service/internal/config"
 	transporthttp "github.com/SamPariat/roundup/services/auth-service/internal/transport/http"
 	"github.com/SamPariat/roundup/shared/api"
+	"github.com/SamPariat/roundup/shared/cgroup"
 	"github.com/SamPariat/roundup/shared/env"
 	"github.com/SamPariat/roundup/shared/logger"
 	"github.com/SamPariat/roundup/shared/middleware"
@@ -37,6 +38,7 @@ func main() {
 	}
 
 	postgres.Metrics(pool)
+	cgroup.Metrics()
 
 	otpRepo := persistence.NewPostgresOTPRepository(pool)
 	sessionRepo := persistence.NewPostgresSessionRepository(pool)
