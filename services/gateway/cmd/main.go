@@ -8,6 +8,7 @@ import (
 	gatewaymw "github.com/SamPariat/roundup/services/gateway/internal/middleware"
 	transporthttp "github.com/SamPariat/roundup/services/gateway/internal/transport/http"
 	"github.com/SamPariat/roundup/shared/api"
+	"github.com/SamPariat/roundup/shared/cgroup"
 	"github.com/SamPariat/roundup/shared/logger"
 	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/server"
@@ -35,6 +36,7 @@ func main() {
 	}
 
 	if cfg.MetricsEnabled {
+		cgroup.Metrics()
 		server.Metrics(app)
 	}
 

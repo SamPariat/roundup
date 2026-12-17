@@ -18,6 +18,7 @@ roundup/
 │   ├── api/                              # cross-service contract: route prefixes, shared bodies, openapi.yaml (served as Swagger UI)
 │   ├── authtoken/                        # Ed25519 access JWTs: sign (auth) and verify (gateway)
 │   ├── authz/                            # Casbin model + Enforcer; each service supplies its policy.csv
+│   ├── cgroup/                           # container memory usage, working set and limit for Prometheus, read from the cgroup
 │   ├── domainerr/                        # wrap a service's sentinel errors with context, errors.Is still matches
 │   ├── env/                              # .env.<APP_ENV> loading + typed getters
 │   ├── logger/                           # zap logger factory

@@ -15,6 +15,7 @@ import (
 	transporthttp "github.com/SamPariat/roundup/services/event-service/internal/transport/http"
 	"github.com/SamPariat/roundup/shared/api"
 	"github.com/SamPariat/roundup/shared/authz"
+	"github.com/SamPariat/roundup/shared/cgroup"
 	"github.com/SamPariat/roundup/shared/logger"
 	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/postgres"
@@ -34,6 +35,7 @@ func main() {
 	}
 
 	postgres.Metrics(pool)
+	cgroup.Metrics()
 
 	authorizer, err := authz.New[domain.Role, domain.Action](policy.CSV)
 	if err != nil {
