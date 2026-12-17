@@ -644,9 +644,12 @@ The client (`roundup-ui`) generates its typed API client from `shared/api/openap
 
 ### Performance
 
-- [ ] Load test the gateway
+- [x] Load test the gateway locally — 150 users, ~140 req/s, no errors; findings and scaling order in [CAPACITY.md](CAPACITY.md)
+- [ ] Stepped load test against deployed beta (200 → 500 → 1,000 users) to find the real ceiling
+- [ ] Cache squad membership briefly in event-service and venue-service (about halves user-service traffic; keep the TTL short, a removed member keeps access until it expires)
+- [ ] Fetch an event list in one query instead of four (event-service has the highest CPU and queries per request)
 - [ ] `EXPLAIN ANALYZE` on list queries and N+1 suspects
-- [ ] Check Cloud SQL connection limits with every service scaled out
+- [ ] Check Cloud SQL connection limits with every service scaled out; set `pool_max_conns` per service or add a connection pooler
 
 ### Documentation
 

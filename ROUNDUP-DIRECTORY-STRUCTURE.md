@@ -66,6 +66,7 @@ roundup/
 ├── .gitignore
 ├── README.md
 ├── SCOPE.md                              # product + technical scope
+├── CAPACITY.md                           # load-test results and scaling order
 └── ROUNDUP-TASKS.md                      # backend task list
 ```
 
