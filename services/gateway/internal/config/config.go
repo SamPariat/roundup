@@ -25,6 +25,9 @@ type Config struct {
 	// Port is the HTTP listen port. Defaults to 8080.
 	Port string
 
+	// Host is the HTTP listen address. Defaults to every interface.
+	Host string
+
 	// LogLevel controls zap verbosity: debug, info, warn, or error. Defaults to info.
 	LogLevel string
 
@@ -84,6 +87,7 @@ func Load() *Config {
 	return &Config{
 		Env:      appEnv,
 		Port:     env.Get(env.KeyPort, api.GatewayPort),
+		Host:     env.Get(env.KeyHost, ""),
 		LogLevel: env.Get(env.KeyLogLevel, env.DefaultLogLevel),
 		Upstreams: Upstreams{
 			Auth:  env.Require("AUTH_SERVICE_URL"),

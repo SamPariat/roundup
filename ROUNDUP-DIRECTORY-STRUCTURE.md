@@ -9,7 +9,7 @@ roundup/
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml                        # gofmt, vet, golangci-lint, go test + docker build on every PR; `ci-ok` gates main
-│       └── deploy.yml                    # (planned) build + push + deploy to Cloud Run on main merge
+│       └── deploy.yml                    # after CI on main: goose migrations on Supabase, then the Render deploy hook
 │
 ├── .githooks/
 │   └── pre-commit                        # gofmt + go vet + golangci-lint on staged files
@@ -19,6 +19,7 @@ roundup/
 │   ├── authtoken/                        # Ed25519 access JWTs: sign (auth) and verify (gateway)
 │   ├── authz/                            # Casbin model + Enforcer; each service supplies its policy.csv
 │   ├── cgroup/                           # container memory usage, working set and limit for Prometheus, read from the cgroup
+│   ├── cmd/supervisor/                   # the one-container deploy's entrypoint: runs every service, only the gateway public; exits if one does
 │   ├── domainerr/                        # wrap a service's sentinel errors with context, errors.Is still matches
 │   ├── env/                              # .env.<APP_ENV> loading + typed getters
 │   ├── logger/                           # zap logger factory
@@ -32,7 +33,8 @@ roundup/
 │   └── userclient/                       # user-service client: squad members (with role) and squads
 │
 ├── scripts/
-│   └── setup.sh                          # first-time dev environment setup (`make setup`)
+│   ├── setup.sh                          # first-time dev environment setup (`make setup`)
+│   └── supabase-bootstrap.sql            # one-time: a role and a schema per service on the Supabase project
 │
 ├── assets/
 │   └── brand/                            # logo, banner and mark files
@@ -54,6 +56,8 @@ roundup/
 │   └── admin-service/                    # planned
 │
 ├── go.work                               # Go workspace — lists every service + shared
+├── Dockerfile                            # all five services + supervisor in one image (compose overrides the entrypoint per service)
+├── render.yaml                           # Render Blueprint: one Starter web service running the all-in-one image
 ├── docker-compose.yml                    # one Postgres per service and the services (`services` and `observability` profiles)
 ├── observability/                        # local metrics and logs
 │   ├── prometheus/                       # scrape config
@@ -108,7 +112,6 @@ services/<name>/
 ├── go.mod
 ├── go.sum
 ├── ARCHITECTURE.md
-├── Dockerfile
 ├── .env.beta.example                    # template for .env.beta (local + beta)
 └── .env.prod.example                    # template for .env.prod
 ```

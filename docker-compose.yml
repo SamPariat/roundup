@@ -1,3 +1,9 @@
+# One image holds every Go service (root Dockerfile); each service overrides the
+# entrypoint with its own binary.
+x-roundup-build: &roundup-build
+  context: .
+  dockerfile: Dockerfile
+
 services:
   postgres-auth:
     image: postgres:18-alpine
@@ -79,10 +85,9 @@ services:
 
   user-service:
     profiles: [services]
-    build:
-      context: .
-      dockerfile: services/user-service/Dockerfile
-    image: roundup-user-service
+    build: *roundup-build
+    image: roundup
+    entrypoint: ["/user-service"]
     container_name: roundup-user-service
     env_file: services/user-service/.env.${APP_ENV:-beta}
     environment:
@@ -96,10 +101,9 @@ services:
 
   venue-service:
     profiles: [services]
-    build:
-      context: .
-      dockerfile: services/venue-service/Dockerfile
-    image: roundup-venue-service
+    build: *roundup-build
+    image: roundup
+    entrypoint: ["/venue-service"]
     container_name: roundup-venue-service
     env_file: services/venue-service/.env.${APP_ENV:-beta}
     environment:
@@ -116,10 +120,9 @@ services:
 
   event-service:
     profiles: [services]
-    build:
-      context: .
-      dockerfile: services/event-service/Dockerfile
-    image: roundup-event-service
+    build: *roundup-build
+    image: roundup
+    entrypoint: ["/event-service"]
     container_name: roundup-event-service
     env_file: services/event-service/.env.${APP_ENV:-beta}
     environment:
@@ -139,10 +142,9 @@ services:
 
   auth-service:
     profiles: [services]
-    build:
-      context: .
-      dockerfile: services/auth-service/Dockerfile
-    image: roundup-auth-service
+    build: *roundup-build
+    image: roundup
+    entrypoint: ["/auth-service"]
     container_name: roundup-auth-service
     env_file: services/auth-service/.env.${APP_ENV:-beta}
     environment:
@@ -159,10 +161,9 @@ services:
 
   gateway:
     profiles: [services]
-    build:
-      context: .
-      dockerfile: services/gateway/Dockerfile
-    image: roundup-gateway
+    build: *roundup-build
+    image: roundup
+    entrypoint: ["/gateway"]
     container_name: roundup-gateway
     env_file: services/gateway/.env.${APP_ENV:-beta}
     environment:

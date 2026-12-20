@@ -66,25 +66,25 @@
 - [x] Write `ci.yml` — runs on every PR
 - [x] Add lint step (golangci-lint)
 - [x] Add test step for each service
-- [x] Add build step for each service (Docker image per service; `ci-ok` is the required check)
-- [ ] Write `deploy.yml` — runs on merge to main
-- [ ] Push images to Google Artifact Registry
-- [ ] Add Cloud Run deploy step per service, plus goose migrations before rollout
+- [x] Add build step for each service (one Docker image of the root `Dockerfile`; `ci-ok` is the required check)
+- [x] Write `deploy.yml` — after CI succeeds on main: goose migrations per service, then the Render deploy hook
+- [x] Root `Dockerfile`: one image with the five services + supervisor (Render runs the supervisor; compose overrides the entrypoint)
 - [ ] Set up environment secrets in GitHub (DB URLs, API keys)
 - [ ] Write `CODEOWNERS` file
 
-### GCP production setup
+### Render + Supabase production setup
 
-Cloud Run in asia-south1, every service scales to zero (no min-instances; cold starts are fine). One Cloud SQL instance with one database per service. No Memorystore: the venue cache is in-process, per instance, so it empties on a cold start.
+A test deploy. All five services run in one container on one Render Starter web service (Singapore, $7/mo, 512 MB, always on); only the gateway is public. The UI is a Render static site that rewrites `/api/*` to the backend, so the refresh cookie stays first-party without a custom domain. One Supabase Pro project (Singapore) holds a role and a schema per service. Paid plans throughout: Render Pro workspace, Supabase Pro. No Redis: the venue cache is in-process.
 
-- [ ] Create GCP project
-- [ ] Enable Cloud Run, Cloud SQL, Artifact Registry and Secret Manager APIs
-- [ ] Create one Cloud SQL Postgres instance (asia-south1, db-g1-small) with a database per service
-- [ ] Create Artifact Registry repository
-- [ ] Set up service accounts per microservice
-- [ ] Configure IAM roles (least privilege), including who may call each service's `/internal/v1` routes
-- [ ] Set up Secret Manager for all env vars
-- [ ] Direct VPC egress from Cloud Run to Cloud SQL
+- [x] `shared/cmd/supervisor`: starts the five services, gives `PORT` to the gateway and loopback ports to the rest
+- [x] `HOST` bind address in `shared/server` and the service configs; proxy trust in the gateway
+- [x] `render.yaml` Blueprint (secrets as `sync: false`)
+- [x] `scripts/supabase-bootstrap.sql`: roles, schemas, search_path
+- [ ] Create the Supabase project (Singapore), disable the Data API, run the bootstrap SQL
+- [ ] Create the Render Blueprint from the repo and enter the secrets (pooler DSNs, JWT keys, Maps key, CORS origin)
+- [ ] Create the deploy hook; add `RENDER_DEPLOY_HOOK_URL` and the four `*_POSTGRES_DSN` secrets to GitHub
+- [ ] Create the UI static site from `roundup-ui/render.yaml`; set the backend URL in its `/api/*` rewrite
+- [ ] Move the Render workspace and the Supabase organization to Pro before the first deploy
 
 ### Observability
 
@@ -101,8 +101,7 @@ Cloud Run in asia-south1, every service scales to zero (no min-instances; cold s
 - [ ] Configure alert — error rate > 1% for 5min → Discord
 - [ ] Configure alert — service down → Discord
 - [ ] Add OpenTelemetry tracing to each service, keyed on the request ID
-- [ ] Production logs: ship Cloud Run logs (Cloud Logging) at deploy time
-- [ ] Production metrics: pick a collector at deploy time (Cloud Run scales to zero, so it can't be scraped)
+- [x] Production logs and metrics: Render's built-in log search (14 days on Pro, with HTTP request logs) and CPU, memory, request and latency graphs; the Prometheus/Grafana/Loki stack stays local
 
 ---
 
@@ -117,7 +116,7 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 - [x] Create `cmd/main.go` entry point
 - [x] Create `internal/config/` — env var loading with validation
 - [x] Create `.env.beta.example` and `.env.prod.example` with all required vars
-- [x] Write `Dockerfile` (multi-stage, distroless nonroot)
+- [x] Add to the root `Dockerfile` and the supervisor's services list
 
 ### Routing
 
@@ -164,7 +163,7 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 - [x] Add `gofiber/fiber/v3`, `jackc/pgx/v5`, `golang-jwt/jwt/v5` (via `shared/authtoken`)
 - [x] Create `internal/config/` — `PORT`, `POSTGRES_DSN`, `USER_SERVICE_URL`, `JWT_PRIVATE_KEY`, TTLs, `OTP_DEV_CODE` via `shared/env`
 - [x] Write `.env.beta.example` and `.env.prod.example`
-- [x] Write `Dockerfile`
+- [x] Add to the root `Dockerfile` and the supervisor's services list
 - [x] `make jwt-keys` — Ed25519 keypair (private → auth, public → gateway)
 
 ### OTP login
@@ -211,7 +210,7 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 - [x] Add `postgres-user` (port 5434) to `docker-compose.yml`
 - [x] Add `user-*` targets to the `Makefile`
 - [x] Write `.env.beta.example` and `.env.prod.example`
-- [x] Write `Dockerfile`
+- [x] Add to the root `Dockerfile` and the supervisor's services list
 
 ### Database schema (goose migrations)
 
@@ -279,7 +278,7 @@ See `services/event-service/ARCHITECTURE.md`. Other services are called directly
 
 - [x] `go mod init github.com/SamPariat/roundup/services/event-service` — venue-service layout
 - [x] Hand-rolled state machine (no external lib)
-- [x] Write `Dockerfile`
+- [x] Add to the root `Dockerfile` and the supervisor's services list
 
 ### Database schema (goose migrations)
 
@@ -331,7 +330,7 @@ The bill is why you open an event. Scan the receipt, one payer per bill, several
 ### Project setup
 
 - [ ] `go mod init github.com/SamPariat/roundup/services/billing-service` — venue-service layout
-- [ ] Write `Dockerfile`, `.env.*.example`, compose Postgres, `billing-*` Makefile targets
+- [ ] Add to the root `Dockerfile` and the supervisor's services list, `.env.*.example`, compose Postgres, `billing-*` Makefile targets
 
 ### Database schema (goose migrations)
 
@@ -385,8 +384,8 @@ No database and no domain logic. It calls each service's idempotent `/internal/v
 - [ ] Job: event `close-due` (night over)
 - [ ] Config: target URLs and interval per job via `shared/env`
 - [ ] Log each run with its outcome; one failed job never stops the others
-- [ ] Write `Dockerfile`
-- [ ] Prod: Cloud Scheduler hits the jobs (scale to zero) instead of an always-on ticker
+- [ ] Add to the root `Dockerfile` and the supervisor's services list
+- [ ] Prod: trigger the jobs from a Render cron job or an in-process ticker
 
 ---
 
@@ -397,7 +396,7 @@ No database and no domain logic. It calls each service's idempotent `/internal/v
 - [x] `go mod init github.com/SamPariat/roundup/services/venue-service`
 - [x] Add `gofiber/fiber/v3`
 - [x] Places API (New) over plain HTTP (no Google client library)
-- [x] Write `Dockerfile`
+- [x] Add to the root `Dockerfile` and the supervisor's services list
 
 ### Google Places integration
 
@@ -462,7 +461,7 @@ Other services call `POST /internal/v1/notifications` directly when something ha
 
 - [ ] `go mod init github.com/SamPariat/roundup/services/notification-service` — venue-service layout
 - [ ] Add Firebase Admin SDK for Go (FCM only)
-- [ ] Write `Dockerfile`
+- [ ] Add to the root `Dockerfile` and the supervisor's services list
 
 ### FCM integration
 
@@ -502,7 +501,7 @@ Face tagging is deferred with the other AI features.
 
 - [ ] `go mod init github.com/SamPariat/roundup/services/media-service` — venue-service layout
 - [ ] Add `cloudinary/cloudinary-go`
-- [ ] Write `Dockerfile`
+- [ ] Add to the root `Dockerfile` and the supervisor's services list
 
 ### Database schema
 
@@ -543,7 +542,7 @@ Other services POST to `/internal/v1/realtime/publish` and realtime fans the upd
 
 - [ ] `go mod init github.com/SamPariat/roundup/services/realtime-service` — venue-service layout
 - [ ] Add a WebSocket library
-- [ ] Write `Dockerfile`
+- [ ] Add to the root `Dockerfile` and the supervisor's services list
 
 ### Connection management
 
@@ -556,7 +555,7 @@ Other services POST to `/internal/v1/realtime/publish` and realtime fans the upd
 
 - [ ] `WsMessage` — `{ type, payload, eventId, timestamp }`
 - [ ] Types: `RSVP_UPDATE`, `VOTE_UPDATE`, `VENUE_CONFIRMED`, `BILL_UPDATED`, `DEBT_SETTLED`
-- [ ] Decide how fan-out works across several Cloud Run instances before launch
+- [ ] Decide how fan-out works if the backend ever runs more than one instance
 
 ### Tests
 
@@ -568,7 +567,7 @@ Other services POST to `/internal/v1/realtime/publish` and realtime fans the upd
 ## Reservation Service `[Go]`
 
 - [ ] Research Dineout / EazyDiner partner API access — submit request
-- [ ] `go mod init github.com/SamPariat/roundup/services/reservation-service` — venue-service layout, `Dockerfile`
+- [ ] `go mod init github.com/SamPariat/roundup/services/reservation-service` — venue-service layout, root `Dockerfile` and supervisor entry
 - [ ] `0001_create_reservations.sql` — id, event_id, venue_place_id, provider, reservation_ref, status, party_size, reservation_time, created_at
 - [ ] State machine: `PENDING`, `CONFIRMED`, `CANCELLED`, `NO_SHOW` (unit test every transition)
 - [ ] Partner client — availability, book, cancel (API key + HMAC)
@@ -581,7 +580,7 @@ Other services POST to `/internal/v1/realtime/publish` and realtime fans the upd
 
 Reads from the other services' internal endpoints. No event stream.
 
-- [ ] `go mod init github.com/SamPariat/roundup/services/analytics-service` — venue-service layout, `Dockerfile`
+- [ ] `go mod init github.com/SamPariat/roundup/services/analytics-service` — venue-service layout, root `Dockerfile` and supervisor entry
 - [ ] Squad stats — outings, total spend, average per outing, most visited venues
 - [ ] User stats across squads
 - [ ] Yearly wrapped
@@ -592,7 +591,7 @@ Reads from the other services' internal endpoints. No event stream.
 
 ## Feature Flag Service `[Go]`
 
-- [ ] `go mod init github.com/SamPariat/roundup/services/feature-flag-service` — venue-service layout, `Dockerfile`
+- [ ] `go mod init github.com/SamPariat/roundup/services/feature-flag-service` — venue-service layout, root `Dockerfile` and supervisor entry
 - [ ] `0001_create_feature_flags.sql` — key, enabled, rollout (0-100), updated_at
 - [ ] `0002_create_user_overrides.sql` — flag_key, user_id, enabled
 - [ ] `IsEnabled(key, userId)` — override, then global, then deterministic rollout bucket
@@ -604,7 +603,7 @@ Reads from the other services' internal endpoints. No event stream.
 
 ## Admin Service `[Go]`
 
-- [ ] `go mod init github.com/SamPariat/roundup/services/admin-service` — venue-service layout, `Dockerfile`
+- [ ] `go mod init github.com/SamPariat/roundup/services/admin-service` — venue-service layout, root `Dockerfile` and supervisor entry
 - [ ] Admin login — email + password (bcrypt), separate short-lived admin JWT
 - [ ] Roles: `SUPER_ADMIN`, `OPS`, `SUPPORT`
 - [ ] Users: search, detail, ban/unban, squads, open debts
@@ -630,7 +629,7 @@ The client (`roundup-ui`) generates its typed API client from `shared/api/openap
 
 ### Security
 
-- [ ] HTTPS only on all Cloud Run services; internal services not publicly invokable
+- [ ] HTTPS only (Render terminates TLS); only the gateway listens publicly, the rest bind loopback
 - [ ] Add Content Security Policy headers
 - [x] CORS — gateway `CORS_ALLOWED_ORIGINS`; set the real web origin in prod, and the admin domain once it exists
 - [ ] Penetration test auth flow (JWT forgery, OTP brute force)
@@ -650,7 +649,7 @@ The client (`roundup-ui`) generates its typed API client from `shared/api/openap
 - [ ] Cache squad membership briefly in event-service and venue-service (about halves user-service traffic; keep the TTL short, a removed member keeps access until it expires)
 - [ ] Fetch an event list in one query instead of four (event-service has the highest CPU and queries per request)
 - [ ] `EXPLAIN ANALYZE` on list queries and N+1 suspects
-- [ ] Check Cloud SQL connection limits with every service scaled out; set `pool_max_conns` per service or add a connection pooler
+- [ ] Check Supabase pooler connection limits; `pool_max_conns=4` per service in the DSN
 
 ### Documentation
 

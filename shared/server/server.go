@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"net"
 	"os/signal"
 	"syscall"
 	"time"
@@ -65,10 +66,13 @@ func Metrics(app *fiber.App) {
 	app.Get(middleware.MetricsPath, adaptor.HTTPHandler(promhttp.Handler()))
 }
 
-// Run serves app on port until SIGINT or SIGTERM, then stops accepting
-// connections and waits up to ShutdownTimeout for in-flight requests. It
-// returns after shutdown, so callers close pools and clients afterwards.
-func Run(app *fiber.App, port string, log *zap.Logger) error {
+// Run serves app on host:port until SIGINT or SIGTERM, then stops accepting
+// connections and waits up to ShutdownTimeout for in-flight requests. An
+// empty host listens on every interface; a loopback host keeps the service
+// unreachable from outside its machine, which the single-container Render
+// deploy relies on for everything but the gateway. It returns after
+// shutdown, so callers close pools and clients afterwards.
+func Run(app *fiber.App, host, port string, log *zap.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -78,7 +82,7 @@ func Run(app *fiber.App, port string, log *zap.Logger) error {
 		return nil
 	})
 
-	err := app.Listen(":"+port, fiber.ListenConfig{
+	err := app.Listen(net.JoinHostPort(host, port), fiber.ListenConfig{
 		GracefulContext:       ctx,
 		ShutdownTimeout:       ShutdownTimeout,
 		DisableStartupMessage: true,

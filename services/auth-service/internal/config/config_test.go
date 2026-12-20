@@ -33,6 +33,7 @@ func TestLoadDefaults(t *testing.T) {
 
 	assert.Equal(t, "beta", cfg.Env)
 	assert.Equal(t, "3001", cfg.Port)
+	assert.Empty(t, cfg.Host, "listen on every interface unless HOST is set")
 	assert.Equal(t, 15*time.Minute, cfg.AccessTokenTTL)
 	assert.Equal(t, 720*time.Hour, cfg.RefreshTokenTTL)
 	assert.NotNil(t, cfg.JWTPrivateKey)

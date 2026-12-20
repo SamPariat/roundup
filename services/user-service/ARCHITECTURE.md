@@ -91,7 +91,6 @@ services/user-service/
 ├── sqlc.yaml
 ├── go.mod
 ├── go.sum
-├── Dockerfile
 ├── .env.beta.example                # template for .env.beta (local + beta)
 └── .env.prod.example                # template for .env.prod
 ```
