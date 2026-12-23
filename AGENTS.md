@@ -16,7 +16,6 @@ Go workspace: `shared` and `services/*` each own a go.mod. Run commands inside e
 - Keep ROUNDUP-TASKS.md and ROUNDUP-DIRECTORY-STRUCTURE.md in sync with the code.
 
 ## Agents (new features and cleanup)
-Run 2 subagents in parallel:
-- Opus 5.5 (`claude-opus-5-5`), effort high: core logic and design; when cleaning, correctness review.
-- Sonnet 5.5 (`claude-sonnet-5-5`), effort medium: wiring, tests, docs; when cleaning, simplification and lint.
-Then apply their findings and rerun format, lint and test.
+- 2-3 Sonnet 5.6 (`claude-sonnet-5-6`), effort medium, in parallel: read and write the code, tests and docs. Give each its own files so they never edit the same one.
+- Then 1 Opus 5.6 (`claude-opus-5-6`), effort high: read-only reviewer for correctness, security and simplification.
+Then apply its findings and rerun format, lint and test.
