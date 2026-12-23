@@ -80,13 +80,20 @@ services-logs:
 # Generates an Ed25519 keypair for access tokens: the private key goes to
 # auth-service (signs), the public key to the gateway (verifies). Run after
 # `make setup`. Keeps an existing private key, and writes its public key to the
-# gateway if that has none; delete JWT_PRIVATE_KEY to regenerate both.
+# gateway if that has none; delete JWT_PRIVATE_KEY to regenerate both. Stops at
+# a key it can't read (it must be on one line, in quotes) rather than replace it.
 jwt-keys:
-	@set -e; auth=$(AUTH_DIR)/.env.beta; gateway=$(GATEWAY_DIR)/.env.beta; \
+	@set -e; umask 077; auth=$(AUTH_DIR)/.env.beta; gateway=$(GATEWAY_DIR)/.env.beta; \
+	for file in $$auth $$gateway; do \
+		if grep '^JWT_[A-Z]*_KEYS\{0,1\}=.' $$file 2>/dev/null | grep -qv '^[A-Z_]*=".*"$$'; then \
+			echo "error   $$file: a JWT_ key is not on one line in quotes; fix or delete it" >&2; \
+			exit 1; \
+		fi; \
+	done; \
 	if ! grep -q '^JWT_PRIVATE_KEY=".\{1,\}"' $$auth 2>/dev/null; then \
 		key=$$(openssl genpkey -algorithm ed25519); \
 		{ grep -v '^JWT_PRIVATE_KEY=' $$auth 2>/dev/null || true; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$auth.tmp; \
-		mv $$auth.tmp $$auth; \
+		cat $$auth.tmp > $$auth; rm $$auth.tmp; \
 		echo "created JWT private key → $$auth"; \
 	elif grep -q '^JWT_PUBLIC_KEYS=".\{1,\}"' $$gateway 2>/dev/null; then \
 		echo "keep    JWT keys (delete JWT_PRIVATE_KEY in $$auth to regenerate)"; \
@@ -94,7 +101,7 @@ jwt-keys:
 	fi; \
 	pub=$$(sed -n 's/^JWT_PRIVATE_KEY="\(.*\)"$$/\1/p' $$auth | awk '{gsub(/\\n/, "\n")} 1' | openssl pkey -pubout); \
 	{ grep -v '^JWT_PUBLIC_KEYS\{0,1\}=' $$gateway 2>/dev/null || true; printf 'JWT_PUBLIC_KEYS="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$gateway.tmp; \
-	mv $$gateway.tmp $$gateway; \
+	cat $$gateway.tmp > $$gateway; rm $$gateway.tmp; \
 	echo "wrote JWT public key → $$gateway"
 
 auth-migrate-up:

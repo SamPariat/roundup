@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"testing"
 	"time"
 
@@ -188,4 +189,58 @@ func TestSessionRevokeAll(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, revoked, stored.SessionRevoked, token)
 	}
+}
+
+func TestSessionConcurrentRotationHasOneWinner(t *testing.T) {
+	const callers = 20
+
+	ctx := t.Context()
+	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
+	sessionID, err := repo.Create(ctx, userID, hash("first"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	first, err := repo.FindRefreshToken(ctx, hash("first"))
+	require.NoError(t, err)
+
+	start := make(chan struct{})
+	results := make(chan error, callers)
+
+	for i := range callers {
+		go func() {
+			<-start
+
+			results <- repo.Rotate(ctx, first.ID, sessionID, hash(fmt.Sprintf("next-%d", i)), time.Now().Add(time.Hour))
+		}()
+	}
+
+	close(start)
+
+	wins := 0
+
+	for range callers {
+		if err := <-results; err == nil {
+			wins++
+		} else {
+			require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
+		}
+	}
+
+	assert.Equal(t, 1, wins)
+}
+
+// A refresh that already passed its checks can still rotate after a logout
+// everywhere; the token it writes must belong to the ended session.
+func TestSessionRotationAfterRevokeAllStaysRevoked(t *testing.T) {
+	ctx := t.Context()
+	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
+	sessionID, err := repo.Create(ctx, userID, hash("first"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	first, err := repo.FindRefreshToken(ctx, hash("first"))
+	require.NoError(t, err)
+
+	require.NoError(t, repo.RevokeAll(ctx, userID))
+	require.NoError(t, repo.Rotate(ctx, first.ID, sessionID, hash("next"), time.Now().Add(time.Hour)))
+
+	next, err := repo.FindRefreshToken(ctx, hash("next"))
+	require.NoError(t, err)
+	assert.True(t, next.SessionRevoked)
 }

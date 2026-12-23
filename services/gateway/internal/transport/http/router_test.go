@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -192,7 +193,8 @@ func TestPathsThatWouldChangeOnTheWayAreRefused(t *testing.T) {
 		{"InternalCreateUserThroughSquads", http.MethodPost, "/api/v1/squads/..%2fusers", true},
 		{"InternalJobThroughEvents", http.MethodPost, "/api/v1/events/..%2f..%2f..%2finternal/v1/events/close-due", true},
 		{"InternalRouteThroughPublicAuth", http.MethodPost, "/api/v1/auth/..%2f..%2f..%2finternal/v1/x", false},
-		{"DoubleEncoded", http.MethodPost, "/api/v1/auth/..%252fx", false},
+		{"UppercaseHex", http.MethodPost, "/api/v1/squads/%2E%2E%2Fusers", true},
+		{"EncodedSlashAlone", http.MethodGet, "/api/v1/squads/a%2Fmembers", true},
 	}
 
 	for _, tt := range tests {
@@ -464,5 +466,88 @@ func TestCORSPreflightAllowsLogoutEverywhere(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Contains(t, resp.Header.Get("Access-Control-Allow-Methods"), http.MethodDelete)
+	assert.Empty(t, f.auth.got)
+}
+
+// Path parameters may need percent-encoding: user-service tells clients to
+// encode push tokens, which hold ':' or brackets.
+func TestEncodedPathParametersAreForwarded(t *testing.T) {
+	const tokens = "/api/v1/users/me/device-tokens/"
+
+	for name, token := range map[string]string{
+		"FCM":           "fcm:APA91b-abc",
+		"Expo":          "ExponentPushToken[abc]",
+		"Space":         "a b",
+		"LiteralEscape": "..%2fx", // sent double-encoded, so it must arrive as text
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+
+			resp := f.do(t, http.MethodDelete, tokens+url.PathEscape(token), "", true)
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			got, err := url.PathUnescape(strings.TrimPrefix(f.user.last(t).URI, tokens))
+			require.NoError(t, err)
+			assert.Equal(t, token, got)
+		})
+	}
+}
+
+// No spelling of a login path may reach the upstream once the login limit is
+// used up, neither as a fresh allowance nor on the looser refresh limit.
+func TestLoginRateLimitHoldsForEverySpelling(t *testing.T) {
+	f := newFixture(t)
+
+	for range 20 {
+		require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/otp/verify", "", false).StatusCode)
+	}
+
+	for _, path := range []string{
+		"/api/v1/auth/otp/verify",
+		"/api/v1/auth/otp/verify/",
+		"/API/V1/AUTH/OTP/VERIFY",
+		"/api/v1/auth/otp/verify?x=1",
+		"/api/v1/auth//otp/verify",
+		"/api/v1/auth/%6ftp/verify",
+		"/api/v1/auth/./otp/verify",
+		"/api/v1/auth/refresh/../otp/verify",
+		"/api/v1/auth/refresh%2f..%2fotp/verify",
+		"/api/v1/auth/refresh/x",
+		"/api/v1/auth/refresh;x",
+		"/api/v1/auth/logout%20",
+	} {
+		resp := f.do(t, http.MethodPost, path, "", false)
+
+		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, path)
+		assert.NotEmpty(t, resp.Header.Get(fiber.HeaderRetryAfter), path)
+	}
+
+	assert.Len(t, f.auth.got, 20)
+	assert.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/refresh", "", false).StatusCode, "refresh is counted apart")
+}
+
+func TestLogoutEverywhereRejectsOtherAuthorizationForms(t *testing.T) {
+	f := newFixture(t)
+
+	for name, values := range map[string][]string{
+		"LowercaseScheme": {"bearer " + f.token},
+		"DoubleSpace":     {"Bearer  " + f.token},
+		"Tab":             {"Bearer\t" + f.token},
+		"NoToken":         {"Bearer "},
+		"Malformed":       {"Bearer a.b.c"},
+		"BadHeaderFirst":  {"Bearer nope", "Bearer " + f.token},
+	} {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/auth/sessions", nil)
+		for _, v := range values {
+			req.Header.Add("Authorization", v)
+		}
+
+		resp, err := f.app.Test(req)
+		require.NoError(t, err)
+
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, name)
+	}
+
 	assert.Empty(t, f.auth.got)
 }

@@ -89,6 +89,18 @@ func TestClientIPConfig(t *testing.T) {
 			headers: map[string]string{clientIPHeader: "not-an-ip"},
 			want:    renderProxyIP,
 		},
+		{
+			name:    "SeveralValuesTakeTheRightmost",
+			peer:    renderProxyIP,
+			headers: map[string]string{clientIPHeader: spoofedIP + ", " + clientIP},
+			want:    clientIP,
+		},
+		{
+			name:    "ZoneIDIsThePeer",
+			peer:    renderProxyIP,
+			headers: map[string]string{clientIPHeader: "fe80::1%eth0"},
+			want:    renderProxyIP,
+		},
 	}
 
 	for _, tt := range tests {

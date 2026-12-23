@@ -3,6 +3,7 @@ package authtoken
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"strings"
@@ -98,6 +99,9 @@ func TestVerifyRejects(t *testing.T) {
 		{"MissingKid", signRaw(t, jwt.SigningMethodEdDSA, priv, nil, validClaims())},
 		{"UnknownKid", signRaw(t, jwt.SigningMethodEdDSA, priv, "nope", validClaims())},
 		{"NonStringKid", signRaw(t, jwt.SigningMethodEdDSA, priv, 1, validClaims())},
+		{"EmptyKid", signRaw(t, jwt.SigningMethodEdDSA, priv, "", validClaims())},
+		{"VeryLongKid", signRaw(t, jwt.SigningMethodEdDSA, priv, strings.Repeat("k", 1<<16), validClaims())},
+		{"ArrayKid", signRaw(t, jwt.SigningMethodEdDSA, priv, []string{kid}, validClaims())},
 		{"WrongIssuer", signRaw(t, jwt.SigningMethodEdDSA, priv, kid, wrongIssuer)},
 		{"WrongAudience", signRaw(t, jwt.SigningMethodEdDSA, priv, kid, wrongAudience)},
 		{"NoExpiry", signRaw(t, jwt.SigningMethodEdDSA, priv, kid, noExpiry)},
@@ -196,6 +200,8 @@ func TestParsePublicKeysPEM(t *testing.T) {
 		"OneKey":          {one, NewKeySet(first)},
 		"SeveralKeys":     {one + two, NewKeySet(first, second)},
 		"EscapedNewlines": {escapeNewlines(one + two), NewKeySet(first, second)},
+		"CRLF":            {strings.ReplaceAll(one+two, "\n", "\r\n"), NewKeySet(first, second)},
+		"Duplicate":       {one + one, NewKeySet(first)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			keys, err := ParsePublicKeysPEM(tt.text)
@@ -206,9 +212,14 @@ func TestParsePublicKeysPEM(t *testing.T) {
 
 	for name, text := range map[string]string{
 		"DamagedSecondBlock":   one + strings.Replace(two, "-----END", "-----EN", 1),
+		"DamagedFirstBlock":    strings.Replace(one, "-----END", "-----EN", 1) + two,
+		"DamagedFirstLine":     one[1:] + two,
+		"DamagedSecondLine":    one + two[1:],
+		"TextBetween":          one + "new key\n" + two,
 		"DamagedSecondContent": one + "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n",
 		"NoKeys":               "not a key",
 		"Empty":                "",
+		"Whitespace":           " \n\t\n",
 		"PrivateKey":           privatePEM(t, priv),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -216,4 +227,30 @@ func TestParsePublicKeysPEM(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+// The error reaches the startup panic, so it must not quote a private key
+// pasted in by mistake.
+func TestParsePublicKeysPEMKeepsAPrivateKeyOutOfTheError(t *testing.T) {
+	pub, priv := newKeyPair(t)
+	private := privatePEM(t, priv)
+	body := strings.Split(private, "\n")[1]
+
+	for _, text := range []string{private, publicPEM(t, pub) + private, escapeNewlines(private)} {
+		_, err := ParsePublicKeysPEM(text)
+
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), body)
+	}
+}
+
+func TestParsePublicKeysPEMRejectsAnRSAKey(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	require.NoError(t, err)
+
+	_, err = ParsePublicKeysPEM(string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
+
+	assert.ErrorContains(t, err, "not an Ed25519 key")
 }

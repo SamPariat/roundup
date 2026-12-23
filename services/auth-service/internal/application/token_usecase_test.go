@@ -195,3 +195,90 @@ func TestLogoutAllEndsOnlyThatUsersSessions(t *testing.T) {
 	_, err = f.uc.Refresh(t.Context(), other.RefreshToken)
 	assert.NoError(t, err, "another user stays logged in")
 }
+
+// The limits are exclusive: a token works right up to its expiry and not at it.
+func TestRefreshBoundaries(t *testing.T) {
+	// Refreshing every 29 days keeps the session alive until day 87.
+	keepAlive := []time.Duration{29 * day, 29 * day, 29 * day}
+
+	for name, tt := range map[string]struct {
+		refreshes []time.Duration
+		wait      time.Duration
+		wantOK    bool
+	}{
+		"JustBefore30Days": {nil, 30*day - time.Second, true},
+		"At30Days":         {nil, 30 * day, false},
+		"JustAfter30Days":  {nil, 30*day + time.Second, false},
+		"JustBefore90Days": {keepAlive, 3*day - time.Second, true},
+		"At90Days":         {keepAlive, 3 * day, false},
+		"JustAfter90Days":  {keepAlive, 3*day + time.Second, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTokenFixture(t)
+			pair := f.login
+
+			for _, d := range tt.refreshes {
+				pair = f.refreshAfter(t, d, pair.RefreshToken)
+			}
+
+			f.clock.Advance(tt.wait)
+			_, err := f.uc.Refresh(t.Context(), pair.RefreshToken)
+
+			if tt.wantOK {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
+			}
+		})
+	}
+}
+
+// At day 60 the 30-day lifetime and the 90-day cap end at the same instant.
+func TestRefreshExpiryWhereLifetimeMeetsCap(t *testing.T) {
+	for name, tt := range map[string]struct{ at, wantExpiry time.Duration }{
+		"SecondBefore": {60*day - time.Second, 90*day - time.Second},
+		"Exactly":      {60 * day, 90 * day},
+		"SecondAfter":  {60*day + time.Second, 90 * day},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTokenFixture(t)
+			start := f.clock.Now()
+			pair := f.refreshAfter(t, 29*day, f.login.RefreshToken)
+			pair = f.refreshAfter(t, 29*day, pair.RefreshToken)
+
+			pair = f.refreshAfter(t, tt.at-58*day, pair.RefreshToken)
+
+			assert.Equal(t, start.Add(tt.wantExpiry), pair.RefreshTokenExpiresAt)
+		})
+	}
+}
+
+// The database stamps created_at, so it can be ahead of the service's clock.
+// That must not lengthen a refresh token beyond its own lifetime.
+func TestRefreshWithSessionCreatedInTheFuture(t *testing.T) {
+	f := newTokenFixture(t)
+	now := f.clock.Now()
+	f.clock.Advance(time.Hour)
+	_, err := f.sessions.Create(t.Context(), domaintest.UserID, hashRefreshToken("skewed"), now.Add(day))
+	require.NoError(t, err)
+	f.clock.Advance(-time.Hour)
+
+	pair, err := f.uc.Refresh(t.Context(), "skewed")
+
+	require.NoError(t, err)
+	assert.Equal(t, now.Add(30*day), pair.RefreshTokenExpiresAt)
+}
+
+// An expired token proves nothing about theft any more: it is refused and the
+// session carries on.
+func TestExpiredUsedTokenDoesNotEndTheSession(t *testing.T) {
+	f := newTokenFixture(t)
+	next := f.refreshAfter(t, 29*day, f.login.RefreshToken)
+	f.clock.Advance(day)
+
+	_, err := f.uc.Refresh(t.Context(), f.login.RefreshToken)
+	require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
+
+	_, err = f.uc.Refresh(t.Context(), next.RefreshToken)
+	assert.NoError(t, err)
+}

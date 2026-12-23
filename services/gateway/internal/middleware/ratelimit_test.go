@@ -65,6 +65,7 @@ func TestClientKey(t *testing.T) {
 		"IPv4PerAddress":        {"203.0.113.1", "203.0.113.2", false},
 		"IPv4MappedIsIPv4":      {"::ffff:203.0.113.1", "203.0.113.1", true},
 		"IPv4MappedPerAddress":  {"::ffff:203.0.113.1", "::ffff:203.0.113.2", false},
+		"IPv6ZoneIgnored":       {"fe80::1%eth0", "fe80::2%eth1", true},
 		"NotAnAddressKeptWhole": {"a", "b", false},
 	} {
 		t.Run(name, func(t *testing.T) {

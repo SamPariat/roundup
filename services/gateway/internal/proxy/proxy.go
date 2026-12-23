@@ -4,6 +4,8 @@ package proxy
 import (
 	"bytes"
 	"errors"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +36,22 @@ func allowInternalUpstreams() {
 // different from how it was matched.
 var errPathChanges = errors.New("invalid path")
 
+// pathChanges reports whether the path would arrive with other segments than
+// the ones its route was matched on. Routes match the path as sent, but it is
+// forwarded decoded and with ".." resolved: "/squads/..%2fusers" would pass as
+// a squad and arrive at user-service's internal create route. Encoded
+// characters inside a segment, such as the "%3A" of a push token, are fine.
+func pathChanges(c fiber.Ctx) bool {
+	matched := c.Path()
+
+	decoded, err := url.PathUnescape(matched)
+	if err != nil {
+		return true
+	}
+
+	return decoded != string(c.Request().URI().Path()) || strings.Count(decoded, "/") != strings.Count(matched, "/")
+}
+
 // corsHeader is one response header the cors middleware set.
 type corsHeader struct{ key, value []byte }
 
@@ -61,10 +79,7 @@ func To(baseURL string, timeout time.Duration) fiber.Handler {
 	allowInternalUpstreams()
 
 	return func(c fiber.Ctx) error {
-		// Routes match the path as sent, but it is forwarded decoded and with
-		// ".." resolved: "/squads/..%2fusers" would pass as a squad and arrive
-		// at user-service's internal create route.
-		if c.Path() != string(c.Request().URI().Path()) {
+		if pathChanges(c) {
 			return response.Error(c, fiber.StatusBadRequest, errPathChanges)
 		}
 
@@ -78,8 +93,8 @@ func To(baseURL string, timeout time.Duration) fiber.Handler {
 
 		sharedmw.SetServiceURL(c, baseURL)
 
-		url := baseURL + string(c.Request().URI().RequestURI())
-		err := fiberproxy.DoTimeout(c, url, timeout)
+		target := baseURL + string(c.Request().URI().RequestURI())
+		err := fiberproxy.DoTimeout(c, target, timeout)
 
 		// The upstream's response replaces ours wholesale, so restore the
 		// request ID the caller should see.

@@ -9,6 +9,7 @@
 package authtoken
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -32,10 +33,10 @@ const (
 
 	// keyIDHeader is the JWT header that names the signing key.
 	keyIDHeader = "kid"
-
-	// pemBegin starts every PEM block.
-	pemBegin = "-----BEGIN"
 )
+
+// pemBegin starts every PEM block.
+var pemBegin = []byte("-----BEGIN ")
 
 // ErrInvalidToken is returned by Verify for any token that must be rejected:
 // bad signature, unknown key, wrong algorithm, wrong issuer or audience,
@@ -154,16 +155,19 @@ func ParsePrivateKeyPEM(pemText string) (ed25519.PrivateKey, error) {
 
 // ParsePublicKeysPEM parses one or more PKIX Ed25519 public keys, one PEM block
 // after another, each as written by `openssl pkey -pubout`. Literal "\n"
-// sequences are accepted in place of newlines. It fails on any block it cannot
+// sequences are accepted in place of newlines. It fails on anything it cannot
 // read, so a damaged key is noticed at startup and not when its tokens fail.
 func ParsePublicKeysPEM(pemText string) (KeySet, error) {
-	text := unescapeNewlines(pemText)
-	rest := []byte(text)
-
 	var keys []ed25519.PublicKey
 
-	for block, next := pem.Decode(rest); block != nil; block, next = pem.Decode(rest) {
-		rest = next
+	text := bytes.TrimSpace([]byte(unescapeNewlines(pemText)))
+	for len(text) > 0 {
+		block, rest := pem.Decode(text)
+
+		// pem.Decode silently skips whatever it cannot read before the block.
+		if block == nil || !bytes.HasPrefix(text, pemBegin) || bytes.Count(text[:len(text)-len(rest)], pemBegin) != 1 {
+			return nil, fmt.Errorf("parse Ed25519 public key %d: malformed PEM", len(keys)+1)
+		}
 
 		key, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
@@ -176,11 +180,11 @@ func ParsePublicKeysPEM(pemText string) (KeySet, error) {
 		}
 
 		keys = append(keys, pub)
+		text = bytes.TrimSpace(rest)
 	}
 
-	// pem.Decode silently skips a malformed block.
-	if len(keys) == 0 || len(keys) != strings.Count(text, pemBegin) {
-		return nil, errors.New("parse Ed25519 public keys: malformed PEM")
+	if len(keys) == 0 {
+		return nil, errors.New("parse Ed25519 public keys: none given")
 	}
 
 	return NewKeySet(keys...), nil

@@ -2,7 +2,9 @@ package http
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SamPariat/roundup/services/auth-service/internal/application"
+	"github.com/SamPariat/roundup/services/auth-service/internal/domain"
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain/domaintest"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
@@ -360,4 +363,65 @@ func assertCookieCleared(t *testing.T, resp *http.Response) {
 	assert.Equal(t, "/api/v1/auth", cookie.Path)
 	assert.Negative(t, cookie.MaxAge, "Max-Age=0 on the wire")
 	assert.True(t, cookie.HttpOnly)
+}
+
+// brokenRevokeRepo is a session repository whose RevokeAll fails while down.
+type brokenRevokeRepo struct {
+	domain.SessionRepository
+	down bool
+}
+
+func (r *brokenRevokeRepo) RevokeAll(ctx context.Context, userID string) error {
+	if r.down {
+		return errors.New("database is down")
+	}
+
+	return r.SessionRepository.RevokeAll(ctx, userID)
+}
+
+func TestLogoutAllFailureKeepsTheCookieAndCanBeRetried(t *testing.T) {
+	_, priv := domaintest.NewKeys(t)
+	repo := &brokenRevokeRepo{SessionRepository: domaintest.NewSessionRepo(&domaintest.Clock{T: time.Now()}), down: true}
+	issuer := application.NewTokenIssuer(priv, 5*time.Minute, 720*time.Hour, 2160*time.Hour)
+	h := NewAuthHandler(nil, application.NewTokenUseCase(repo, issuer), true)
+
+	resp := send(t, h, logoutAll(true, domaintest.UserID))
+
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Nil(t, refreshCookieOf(t, resp), "clearing it would look like success")
+
+	repo.down = false
+	resp = send(t, h, logoutAll(true, domaintest.UserID))
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assertCookieCleared(t, resp)
+}
+
+// No body a client can send may turn into a 5xx.
+func TestAuthRoutesRejectBadBodies(t *testing.T) {
+	bodies := map[string]string{
+		"Empty":       "",
+		"Null":        "null",
+		"Array":       "[]",
+		"Number":      "1",
+		"WrongTypes":  `{"phone":1,"code":2,"refreshToken":3}`,
+		"Objects":     `{"phone":{},"code":[],"refreshToken":{"a":1}}`,
+		"Truncated":   `{"refreshToken":"abc`,
+		"Trailing":    `{}x`,
+		"Deep":        strings.Repeat("[", 100000) + strings.Repeat("]", 100000),
+		"InvalidUTF8": "{\"phone\":\"\xff\",\"code\":\"\xc0\xaf\",\"refreshToken\":\"\xff\"}",
+	}
+
+	for _, path := range []string{"/api/v1/auth/otp/request", verifyPath, refreshPath, logoutPath} {
+		for name, body := range bodies {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				h, _, _ := newTestHandler(t, true)
+
+				resp := send(t, h, call{path: path, body: body})
+
+				assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest)
+				assert.Less(t, resp.StatusCode, http.StatusInternalServerError)
+			})
+		}
+	}
 }
