@@ -325,7 +325,7 @@ func TestRefusedProxyRequestCarriesOneSetOfCORSHeaders(t *testing.T) {
 	resp, err := f.app.Test(req)
 	require.NoError(t, err)
 
-	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "a bad path is not an upstream failure")
 	assert.Equal(t, []string{webOrigin}, resp.Header.Values("Access-Control-Allow-Origin"))
 	assert.Equal(t, []string{"Origin"}, resp.Header.Values("Vary"))
 }

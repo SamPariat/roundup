@@ -78,6 +78,10 @@ func Run(app *fiber.App, port string, log *zap.Logger) error {
 		return nil
 	})
 
+	// By default a 400 for a malformed request quotes its headers, which would
+	// show the httpOnly refresh cookie and the access token to page scripts.
+	app.Server().SecureErrorLogMessage = true
+
 	err := app.Listen(":"+port, fiber.ListenConfig{
 		GracefulContext:       ctx,
 		ShutdownTimeout:       ShutdownTimeout,
