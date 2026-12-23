@@ -3,6 +3,7 @@ package proxy
 
 import (
 	"bytes"
+	"errors"
 	"sync"
 	"time"
 
@@ -50,7 +51,7 @@ func corsHeaders(c fiber.Ctx) []corsHeader {
 // path, query, headers and body — to the service at baseURL (from config,
 // never from the request), and relays its response. The request ID is passed
 // along so upstream logs can be matched with the gateway's. An unreachable or
-// slow upstream yields 502.
+// slow upstream yields 502; a path the proxy refuses to forward yields 400.
 func To(baseURL string, timeout time.Duration) fiber.Handler {
 	allowInternalUpstreams()
 
@@ -74,8 +75,22 @@ func To(baseURL string, timeout time.Duration) fiber.Handler {
 			c.Set(sharedmw.RequestIDHeader, id)
 		}
 
+		// A request the proxy refuses before sending leaves our response in
+		// place, so drop these first or a browser sees each one twice.
+		if err != nil {
+			for _, h := range cors {
+				c.Response().Header.DelBytes(h.key)
+			}
+		}
+
 		for _, h := range cors {
 			c.Response().Header.AddBytesKV(h.key, h.value)
+		}
+
+		// The proxy itself refuses malformed paths. That is the client's
+		// mistake, so it must not count as an upstream failure.
+		if errors.Is(err, fiber.ErrBadRequest) {
+			return response.Error(c, fiber.StatusBadRequest, err)
 		}
 
 		if err != nil {

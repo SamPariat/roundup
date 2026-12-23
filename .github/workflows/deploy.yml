@@ -35,7 +35,7 @@ jobs:
           cache: false
 
       - name: install goose
-        run: go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
+        run: go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
 
       # One role and schema per service (scripts/supabase-bootstrap.sql), so the
       # unqualified migrations land in that service's schema.

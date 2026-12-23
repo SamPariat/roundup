@@ -135,6 +135,35 @@ func TestRunDrainsInFlightRequestOnSIGTERM(t *testing.T) {
 	}
 }
 
+func TestRunDoesNotEchoHeadersOfMalformedRequests(t *testing.T) {
+	port := freePort(t)
+
+	runErr := make(chan error, 1)
+	go func() { runErr <- Run(fiber.New(), "", port, zap.NewNop()) }()
+
+	waitForPort(t, port)
+
+	conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+	require.NoError(t, err)
+
+	defer func() { _ = conn.Close() }()
+
+	require.NoError(t, conn.SetDeadline(time.Now().Add(ShutdownTimeout)))
+
+	_, err = io.WriteString(conn, "GET /x#fragment HTTP/1.1\r\nHost: test\r\n"+
+		"Authorization: Bearer secret-token\r\nCookie: roundup_refresh=secret-cookie\r\nConnection: close\r\n\r\n")
+	require.NoError(t, err)
+
+	reply, err := io.ReadAll(conn)
+	require.NoError(t, err)
+
+	assert.Contains(t, string(reply), "400 Bad Request")
+	assert.NotContains(t, string(reply), "secret-", "page scripts could read the httpOnly cookie from the body")
+
+	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
+	require.NoError(t, <-runErr)
+}
+
 func TestRunListensOnHost(t *testing.T) {
 	external := nonLoopbackIPv4(t)
 
