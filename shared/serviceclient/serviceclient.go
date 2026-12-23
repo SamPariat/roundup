@@ -56,7 +56,7 @@ func New(baseURL string, timeout time.Duration, opts ...Option) *Client {
 const maxIdleConnsPerHost = 16
 
 // newHTTP1Transport returns the default transport restricted to HTTP/1.1.
-// Go's HTTP/2 client (through 1.27.4) updates its HPACK encoder when the
+// Go's HTTP/2 client (through 1.27.5) updates its HPACK encoder when the
 // server sends a SETTINGS_HEADER_TABLE_SIZE frame without holding the lock
 // request encoding uses, so concurrent requests on one connection (e.g. a
 // burst of photo fetches from Google) can corrupt the encoder and panic with

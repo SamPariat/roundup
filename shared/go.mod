@@ -2,7 +2,7 @@ module github.com/SamPariat/roundup/shared
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/casbin/casbin/v2 v2.135.0
