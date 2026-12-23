@@ -74,8 +74,8 @@ func (u *TokenUseCase) Logout(ctx context.Context, token string) error {
 }
 
 // LogoutAll revokes every session of userID, logging them out on all devices.
-// Access tokens already issued keep working until they expire (at most 5
-// minutes). Logging out twice is not an error.
+// Access tokens already issued keep working until they expire, as after
+// Logout. Logging out twice is not an error.
 func (u *TokenUseCase) LogoutAll(ctx context.Context, userID string) error {
 	return u.sessions.RevokeAll(ctx, userID)
 }

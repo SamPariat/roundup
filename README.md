@@ -243,7 +243,7 @@ make setup      # creates services/*/.env.beta
 make jwt-keys   # private key → auth-service/.env.beta, public key → gateway/.env.beta
 ```
 
-Run `make jwt-keys` after pulling. The gateway now reads `JWT_PUBLIC_KEYS`, and the command writes it from your existing private key.
+Run `make jwt-keys` after pulling. The gateway now reads `JWT_PUBLIC_KEYS`, and the command writes it from your existing private key. Also set `ACCESS_TOKEN_TTL="5m"` in auth-service's `.env.beta` if it still says `15m`. On Render, add `GATEWAY__JWT_PUBLIC_KEYS` by hand before deploying: a Blueprint asks for secrets only when it is created.
 
 ```env
 # services/auth-service/.env.beta

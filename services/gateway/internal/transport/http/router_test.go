@@ -380,8 +380,6 @@ func TestLogoutEverywhereNeedsAToken(t *testing.T) {
 func TestLogoutEverywhereVariantsNeverForwardAClientUserID(t *testing.T) {
 	const spoofed = "00000000-0000-0000-0000-000000000000"
 
-	f := newFixture(t)
-
 	paths := []string{
 		"/api/v1/auth/sessions",
 		"/api/v1/auth/sessions/",
@@ -392,6 +390,8 @@ func TestLogoutEverywhereVariantsNeverForwardAClientUserID(t *testing.T) {
 	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
 	for _, path := range paths {
+		f := newFixture(t) // a fresh rate limit, so every path gets through
+
 		for _, method := range methods {
 			req := httptest.NewRequest(method, path, nil)
 			req.Header.Set(sharedmw.UserIDHeader, spoofed)
@@ -399,10 +399,12 @@ func TestLogoutEverywhereVariantsNeverForwardAClientUserID(t *testing.T) {
 			_, err := f.app.Test(req)
 			require.NoError(t, err)
 		}
-	}
 
-	for _, got := range f.auth.got {
-		assert.Empty(t, got.UserID, "%s %s", got.Method, got.URI)
+		require.NotEmpty(t, f.auth.got, path)
+
+		for _, got := range f.auth.got {
+			assert.Empty(t, got.UserID, "%s %s", got.Method, got.URI)
+		}
 	}
 }
 

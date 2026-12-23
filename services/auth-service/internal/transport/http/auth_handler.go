@@ -103,7 +103,7 @@ func (h *AuthHandler) Logout(c fiber.Ctx) error {
 
 // LogoutAll handles DELETE /api/v1/auth/sessions: it ends every session of the
 // caller named by X-User-ID. Access tokens already issued keep working until
-// they expire (at most 5 minutes). A web client keeps its cookie if this fails:
+// they expire. A web client keeps its cookie if this fails:
 // losing it would look like success while the other devices stay logged in.
 func (h *AuthHandler) LogoutAll(c fiber.Ctx) error {
 	if err := h.tokens.LogoutAll(c.Context(), middleware.UserIDFrom(c)); err != nil {

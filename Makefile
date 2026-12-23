@@ -82,6 +82,7 @@ services-logs:
 # `make setup`. Keeps an existing private key, and writes its public key to the
 # gateway if that has none; delete JWT_PRIVATE_KEY to regenerate both. Stops at
 # a key it can't read (it must be on one line, in quotes) rather than replace it.
+# The private key is saved last, so a run that fails halfway is redone in full.
 jwt-keys:
 	@set -e; umask 077; auth=$(AUTH_DIR)/.env.beta; gateway=$(GATEWAY_DIR)/.env.beta; \
 	for file in $$auth $$gateway; do \
@@ -90,19 +91,22 @@ jwt-keys:
 			exit 1; \
 		fi; \
 	done; \
-	if ! grep -q '^JWT_PRIVATE_KEY=".\{1,\}"' $$auth 2>/dev/null; then \
-		key=$$(openssl genpkey -algorithm ed25519); \
-		{ grep -v '^JWT_PRIVATE_KEY=' $$auth 2>/dev/null || true; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$auth.tmp; \
-		cat $$auth.tmp > $$auth; rm $$auth.tmp; \
-		echo "created JWT private key → $$auth"; \
-	elif grep -q '^JWT_PUBLIC_KEYS=".\{1,\}"' $$gateway 2>/dev/null; then \
+	key=$$(sed -n 's/^JWT_PRIVATE_KEY="\(.*\)"$$/\1/p' $$auth 2>/dev/null | awk '{gsub(/\\n/, "\n")} 1'); \
+	if [ -n "$$key" ] && grep -q '^JWT_PUBLIC_KEYS=".\{1,\}"' $$gateway 2>/dev/null; then \
 		echo "keep    JWT keys (delete JWT_PRIVATE_KEY in $$auth to regenerate)"; \
 		exit 0; \
 	fi; \
-	pub=$$(sed -n 's/^JWT_PRIVATE_KEY="\(.*\)"$$/\1/p' $$auth | awk '{gsub(/\\n/, "\n")} 1' | openssl pkey -pubout); \
-	{ grep -v '^JWT_PUBLIC_KEYS\{0,1\}=' $$gateway 2>/dev/null || true; printf 'JWT_PUBLIC_KEYS="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$gateway.tmp; \
-	cat $$gateway.tmp > $$gateway; rm $$gateway.tmp; \
-	echo "wrote JWT public key → $$gateway"
+	new=; \
+	if [ -z "$$key" ]; then new=1; key=$$(openssl genpkey -algorithm ed25519); fi; \
+	pub=$$(printf '%s\n' "$$key" | openssl pkey -pubout); \
+	rest=$$(grep -v '^JWT_PUBLIC_KEYS\{0,1\}=' $$gateway 2>/dev/null || true); \
+	{ [ -z "$$rest" ] || printf '%s\n' "$$rest"; printf 'JWT_PUBLIC_KEYS="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$gateway || exit 1; \
+	echo "wrote   JWT public key → $$gateway"; \
+	if [ -n "$$new" ]; then \
+		rest=$$(grep -v '^JWT_PRIVATE_KEY=' $$auth 2>/dev/null || true); \
+		{ [ -z "$$rest" ] || printf '%s\n' "$$rest"; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$auth || exit 1; \
+		echo "created JWT private key → $$auth"; \
+	fi
 
 auth-migrate-up:
 	goose -dir $(AUTH_MIGRATIONS_DIR) postgres "$(POSTGRES_DSN)" up

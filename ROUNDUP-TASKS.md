@@ -153,7 +153,8 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 - [x] Expose `/health` (liveness) and `/ready` (readiness) on every service via `shared/server`
 - [x] Expose `/metrics` endpoint for Prometheus (behind `METRICS_ENABLED`)
 - [x] Request count, latency histogram and upstream error count per route
-- [x] Keep tokens out of logs: no bodies that fail to parse, redaction ignores key case
+- [x] Keep login tokens out of logs: no bodies that fail to parse, redaction ignores key case
+- [ ] Keep push tokens out of logs: the register body, the delete path and the not-found error still show them
 
 ---
 

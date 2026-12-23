@@ -191,7 +191,7 @@ func (f *SessionRepo) Rotate(_ context.Context, oldID int64, sessionID string, n
 				return domain.ErrInvalidRefreshToken
 			}
 
-			now := time.Now()
+			now := f.clock.Now()
 			t.UsedAt = &now
 			f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: t.UserID, ExpiresAt: expiresAt, SessionCreatedAt: t.SessionCreatedAt}, newHash)
 

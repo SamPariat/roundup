@@ -74,7 +74,7 @@ func (r *PostgresSessionRepository) FindRefreshToken(ctx context.Context, tokenH
 
 // Rotate marks oldID used and adds a new token to the session, atomically.
 // The session's expired tokens are deleted in the same transaction, so the
-// table does not grow with every refresh.
+// table does not grow forever.
 // If oldID was already used (a concurrent refresh won), nothing is written and
 // ErrInvalidRefreshToken is returned.
 func (r *PostgresSessionRepository) Rotate(ctx context.Context, oldID int64, sessionID string, newHash []byte, expiresAt time.Time) error {

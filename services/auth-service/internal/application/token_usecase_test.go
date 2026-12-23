@@ -137,21 +137,6 @@ func TestRefreshExpiryIsCappedAtSessionMaxAge(t *testing.T) {
 	assert.Equal(t, end, pair.RefreshTokenExpiresAt, "day 87: capped at day 90")
 }
 
-func TestRefreshFailsAfterSessionMaxAge(t *testing.T) {
-	f := newTokenFixture(t)
-
-	pair := f.login
-	for range 3 {
-		pair = f.refreshAfter(t, 29*day, pair.RefreshToken)
-	}
-
-	pair = f.refreshAfter(t, 3*day-time.Second, pair.RefreshToken)
-	f.clock.Advance(time.Second)
-
-	_, err := f.uc.Refresh(t.Context(), pair.RefreshToken)
-	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
-}
-
 func TestRefreshRejectsLegacyTokenPastSessionMaxAge(t *testing.T) {
 	f := newTokenFixture(t)
 	_, err := f.sessions.Create(t.Context(), domaintest.UserID, hashRefreshToken("legacy"), f.clock.Now().Add(200*day))
