@@ -1,0 +1,64 @@
+name: Deploy
+
+# Runs after CI succeeds on main: migrate the Supabase schemas, then trigger the
+# Render deploy for the same commit (render.yaml has auto-deploy off).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Deploys queue instead of cancelling: a half-finished migration must finish.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: migrate
+    runs-on: ubuntu-latest
+    # Opt-in: the repository variable DEPLOY_ENABLED stays false until the
+    # Render and Supabase secrets exist, so merges skip deploying instead of
+    # failing. deploy needs migrate, so it is skipped too.
+    if: vars.DEPLOY_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: shared/go.mod
+          cache: false
+
+      - name: install goose
+        run: go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
+
+      # One role and schema per service (scripts/supabase-bootstrap.sql), so the
+      # unqualified migrations land in that service's schema.
+      - name: goose up
+        env:
+          AUTH_POSTGRES_DSN: ${{ secrets.AUTH_POSTGRES_DSN }}
+          USER_POSTGRES_DSN: ${{ secrets.USER_POSTGRES_DSN }}
+          EVENT_POSTGRES_DSN: ${{ secrets.EVENT_POSTGRES_DSN }}
+          VENUE_POSTGRES_DSN: ${{ secrets.VENUE_POSTGRES_DSN }}
+        run: |
+          goose -dir services/auth-service/db/migrations postgres "$AUTH_POSTGRES_DSN" up
+          goose -dir services/user-service/db/migrations postgres "$USER_POSTGRES_DSN" up
+          goose -dir services/event-service/db/migrations postgres "$EVENT_POSTGRES_DSN" up
+          goose -dir services/venue-service/db/migrations postgres "$VENUE_POSTGRES_DSN" up
+
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    needs: migrate
+    steps:
+      # The hook URL already carries a key query parameter, so ref is appended.
+      - name: trigger Render deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: curl --fail-with-body -sS -X POST "${RENDER_DEPLOY_HOOK_URL}&ref=${SHA}"

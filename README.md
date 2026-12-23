@@ -132,6 +132,7 @@ roundup/
 ├── assets/brand/       # logo, banner and mark files
 ├── scripts/            # dev helper scripts
 ├── .github/workflows/  # CI
+├── Dockerfile          # one image with every service (Render runs the supervisor)
 ├── docker-compose.yml  # databases and the services for local development
 ├── go.work             # Go workspace listing every module
 └── Makefile            # convenience commands
@@ -332,7 +333,7 @@ Services in Docker read the same `services/*/.env.<APP_ENV>` files as native run
 
 `make services-up` starts these too.
 
-Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit). It opens on the **Roundup services** dashboard, grouped in seven rows. Service health (gateway requests, 5xx and p95, average req/s, p95 and 5xx gauges per app, Go version and uptime) is open. Requests by app (rate by status class, rate per app, 2xx/3xx/4xx/5xx area graphs, a counts table with a bar per 2xx/3xx/4xx/5xx cell, p50/p95/p99 latency lines), Requests by endpoint (the same, narrowed with the `$route` variable), Memory (heap, RSS, RSS vs container limit), Runtime (CPU, goroutines, GC, file descriptors), Database pool (in-use % and in use vs idle per service) and Cache (hit rate) are collapsed rows that open on click. Restarts show as marks on the graphs, and the per-service panels have a "Logs for <service>" link to Request logs. Memory shows the container's usage and working set (what the OOM killer weighs) from the cgroup; the container-limit line only appears where the deployment sets a memory limit (none locally). Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make services-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private on Cloud Run and always serve it.
+Grafana is at **http://localhost:3000** (anonymous view, or admin/admin to edit). It opens on the **Roundup services** dashboard, grouped in seven rows. Service health (gateway requests, 5xx and p95, average req/s, p95 and 5xx gauges per app, Go version and uptime) is open. Requests by app (rate by status class, rate per app, 2xx/3xx/4xx/5xx area graphs, a counts table with a bar per 2xx/3xx/4xx/5xx cell, p50/p95/p99 latency lines), Requests by endpoint (the same, narrowed with the `$route` variable), Memory (heap, RSS, RSS vs container limit), Runtime (CPU, goroutines, GC, file descriptors), Database pool (in-use % and in use vs idle per service) and Cache (hit rate) are collapsed rows that open on click. Restarts show as marks on the graphs, and the per-service panels have a "Logs for <service>" link to Request logs. Memory shows the container's usage and working set (what the OOM killer weighs) from the cgroup; the container-limit line only appears where the deployment sets a memory limit (none locally). Prometheus targets are at **http://localhost:9090/targets**. They scrape the services by container name, so services run with `make *-run` on the host show as down. Stop them with `make services-down`. The gateway is public, so it serves `/metrics` only when `METRICS_ENABLED=true`: off in every `.env`, and turned on by docker-compose. The other services are private and always serve it.
 
 For logs, open the **Request logs** dashboard (http://localhost:3000/d/roundup-request-logs) and paste the `X-Request-ID` the gateway returns on every response. It lists that request's lines from the gateway and every service it reached, oldest first, and has an Errors panel. Logs come from the Docker containers, so only services run via `make services-up` are shipped.
 
@@ -445,7 +446,7 @@ git push origin feat/billing-service/debt-simplification
 # open a PR → main
 ```
 
-**CI:** every PR runs `.github/workflows/ci.yml`: a `lint` job (gofmt, go vet, golangci-lint with the root `.golangci.yml`, which also enforces gofumpt formatting and blank-line spacing) and a `test` job (`go test -race` against a Postgres 18 service container, coverage in the run summary) per module, plus a Docker build per service. Merging into `main` requires the `ci-ok` check to pass.
+**CI:** every PR runs `.github/workflows/ci.yml`: a `lint` job (gofmt, go vet, golangci-lint with the root `.golangci.yml`, which also enforces gofumpt formatting and blank-line spacing) and a `test` job (`go test -race` against a Postgres 18 service container, coverage in the run summary) per module, plus a build of the root `Dockerfile`. Merging into `main` requires the `ci-ok` check to pass.
 
 **Commit format:** `type(scope): description`
 
@@ -466,11 +467,11 @@ Scope: the service name (`auth` `gateway` `user` `event` `venue` `billing`), or 
 1. Create the directory under `services/`
 2. `go mod init github.com/SamPariat/roundup/services/<name>` and copy the `services/venue-service` layout
 3. Add the module to `go.work`
-4. Add a `Dockerfile`
+4. Add its binary to the root `Dockerfile` and a `service` entry to `shared/cmd/supervisor/supervisor.go`
 5. Add `.env.beta.example` and `.env.prod.example` with all required variables documented, and add the service folder to `SERVICE_DIRS` in the `Makefile`
 6. Add the service's database to `docker-compose.yml`
 7. Add `<name>-run` / `<name>-test` / migration targets to the `Makefile`
-8. Add the module to the `lint` and `test` matrices (and the service to the `docker` matrix) in `.github/workflows/ci.yml`
+8. Add the module to the `lint` and `test` matrices in `.github/workflows/ci.yml`
 9. Update the services table in this README
 
 ## Team
@@ -481,6 +482,23 @@ Scope: the service name (`auth` `gateway` `user` `event` `venue` `billing`), or 
 | Person B | user-service, event-service, billing-service              |
 | Person C | venue-service, notification-service, media-service        |
 | Person D | realtime-service, analytics-service, feature-flag-service |
+
+## Deploying (Render + Supabase)
+
+A small test deploy: all five services in one container on one Render Starter web service, only the gateway public.
+
+One-time setup:
+
+1. Supabase: on the Pro plan, create one project in Singapore, disable the Data API, and run `scripts/supabase-bootstrap.sql` as `postgres` (it creates a role and a schema per service). Copy each role's session-mode pooler DSN (port 5432).
+2. Render backend: New > Blueprint from this repo (`render.yaml`), and enter the secrets it asks for.
+3. Render deploy hook: create one for the backend. Add `RENDER_DEPLOY_HOOK_URL` and `AUTH_POSTGRES_DSN`, `USER_POSTGRES_DSN`, `EVENT_POSTGRES_DSN`, `VENUE_POSTGRES_DSN` as GitHub secrets, then set the repository variable `DEPLOY_ENABLED` to `true` (it is `false` until then, so merges skip deploying). Leave `&pool_max_conns=4` out of these DSNs: goose sends it to Postgres, which rejects it.
+4. UI: create the static site from `roundup-ui/render.yaml` and point its `/api/*` rewrite at the backend.
+
+Deploys: merge to main, CI passes, `deploy.yml` runs goose migrations on Supabase, then calls the deploy hook for that commit.
+
+Logs and metrics are in the Render dashboard. A Pro workspace keeps 14 days of logs, adds HTTP request logs, and graphs CPU, memory, request counts and p50 to p99 latency. In beta, auth-service prints OTP codes to the logs instead of sending an SMS: read them there.
+
+Cost is about $57/month: Render's Pro workspace ($25) and Starter backend ($7), plus Supabase Pro ($25, whose compute credit covers the one Micro project; daily backups, no pausing). The static site adds only bandwidth.
 
 ## Further reading
 

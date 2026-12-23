@@ -435,12 +435,12 @@ No event store. It reads from the other services' internal endpoints, and a sche
 
 ## Deployment
 
-- GCP, `asia-south1`. Every Go service on **Cloud Run, scaling to zero** — no min-instances; cold starts are acceptable.
-- **One Cloud SQL Postgres instance** (db-g1-small) with one database per service, reached over Direct VPC egress.
-- **The venue cache is in-process.** Each venue-service instance keeps its own memory cache, so it empties on scale-to-zero and cold starts; there is no shared cache service.
-- scheduler-service's jobs are triggered by Cloud Scheduler, so nothing has to stay awake.
-- The web build is hosted on Firebase Hosting; Android and iOS builds go through EAS (both from `roundup-ui`).
-- Rough hosting cost ≈ $30/month; the Google Places API is the larger variable cost.
+- Render, Singapore. All Go services run **in one container on one Starter web service** ($7/mo, always on), started by a small supervisor; only the gateway is public.
+- **One Supabase Pro project**, a role and a schema per service, reached through the session-mode pooler.
+- **The venue cache is in-process**, so it empties on a restart; there is no shared cache service.
+- The web build is a Render static site that proxies `/api/*` to the gateway (same site, so the refresh cookie works without a domain); Android and iOS builds go through EAS (both from `roundup-ui`).
+- Logs and metrics in production are Render's built-ins; Prometheus, Grafana and Loki are local only.
+- Paid plans throughout (Render Pro workspace, Supabase Pro). Rough hosting cost ≈ $57/month; the Google Places API is the larger variable cost.
 
 ---
 
@@ -456,7 +456,7 @@ Gateway, auth-service, user-service (profiles, squads, permissions), venue-servi
 
 1. **billing-service**: bills, receipt scanning, equal split, netting, mark as paid
 2. **scheduler-service**: voting deadlines and closing the night happen on their own
-3. **Launch blockers**: an SMS provider for auth, then `deploy.yml` to Cloud Run
+3. **Launch blockers**: an SMS provider for auth, then the first Render deploy
 
 ### After that
 

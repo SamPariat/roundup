@@ -34,6 +34,7 @@ func TestLoadDefaults(t *testing.T) {
 	cfg := Load()
 
 	assert.Equal(t, "8080", cfg.Port)
+	assert.Empty(t, cfg.Host, "listen on every interface unless HOST is set")
 	assert.Equal(t, 10*time.Second, cfg.UpstreamTimeout)
 	assert.Equal(t, "http://localhost:3002", cfg.Upstreams.User)
 	assert.NotNil(t, cfg.JWTPublicKey)

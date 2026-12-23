@@ -64,7 +64,7 @@ func main() {
 
 	log.Info("starting "+api.VenueService, zap.String("env", cfg.Env), zap.String("port", cfg.Port))
 
-	if err := server.Run(app, cfg.Port, log); err != nil {
+	if err := server.Run(app, cfg.Host, cfg.Port, log); err != nil {
 		log.Error("server exited with error", zap.Error(err))
 	}
 
