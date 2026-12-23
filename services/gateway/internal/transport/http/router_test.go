@@ -315,3 +315,17 @@ func TestCookiesPassThroughTheProxy(t *testing.T) {
 	assert.Equal(t, "rotated", cookies[0].Value)
 	assert.True(t, cookies[0].HttpOnly)
 }
+
+func TestRefusedProxyRequestCarriesOneSetOfCORSHeaders(t *testing.T) {
+	f := newFixtureWithOrigins(t, []string{webOrigin})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/..;/x", nil)
+	req.Header.Set("Origin", webOrigin)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+
+	resp, err := f.app.Test(req)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	assert.Equal(t, []string{webOrigin}, resp.Header.Values("Access-Control-Allow-Origin"))
+	assert.Equal(t, []string{"Origin"}, resp.Header.Values("Vary"))
+}

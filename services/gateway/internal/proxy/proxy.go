@@ -74,6 +74,14 @@ func To(baseURL string, timeout time.Duration) fiber.Handler {
 			c.Set(sharedmw.RequestIDHeader, id)
 		}
 
+		// A request the proxy refuses before sending leaves our response in
+		// place, so drop these first or a browser sees each one twice.
+		if err != nil {
+			for _, h := range cors {
+				c.Response().Header.DelBytes(h.key)
+			}
+		}
+
 		for _, h := range cors {
 			c.Response().Header.AddBytesKV(h.key, h.value)
 		}
