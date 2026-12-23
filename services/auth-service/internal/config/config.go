@@ -22,6 +22,9 @@ type Config struct {
 	// Port is the HTTP listen port. Defaults to 3001.
 	Port string
 
+	// Host is the HTTP listen address. Defaults to every interface.
+	Host string
+
 	// PostgresDSN is the full Postgres connection string. Required.
 	PostgresDSN string
 
@@ -67,6 +70,7 @@ func Load() *Config {
 	cfg := &Config{
 		Env:             appEnv,
 		Port:            env.Get(env.KeyPort, api.AuthPort),
+		Host:            env.Get(env.KeyHost, ""),
 		PostgresDSN:     env.Require(env.KeyPostgresDSN),
 		UserServiceURL:  env.Require("USER_SERVICE_URL"),
 		JWTPrivateKey:   privateKey,

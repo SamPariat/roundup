@@ -96,7 +96,7 @@ func TestRunDrainsInFlightRequestOnSIGTERM(t *testing.T) {
 	})
 
 	runErr := make(chan error, 1)
-	go func() { runErr <- Run(app, port, zap.NewNop()) }()
+	go func() { runErr <- Run(app, "", port, zap.NewNop()) }()
 
 	waitForPort(t, port)
 
@@ -139,7 +139,7 @@ func TestRunDoesNotEchoHeadersOfMalformedRequests(t *testing.T) {
 	port := freePort(t)
 
 	runErr := make(chan error, 1)
-	go func() { runErr <- Run(fiber.New(), port, zap.NewNop()) }()
+	go func() { runErr <- Run(fiber.New(), "", port, zap.NewNop()) }()
 
 	waitForPort(t, port)
 
@@ -162,6 +162,59 @@ func TestRunDoesNotEchoHeadersOfMalformedRequests(t *testing.T) {
 
 	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
 	require.NoError(t, <-runErr)
+}
+
+func TestRunListensOnHost(t *testing.T) {
+	external := nonLoopbackIPv4(t)
+
+	tests := []struct {
+		name         string
+		host         string
+		wantExternal bool
+	}{
+		{"EmptyIsEveryInterface", "", true},
+		{"LoopbackIsUnreachableFromOutside", "127.0.0.1", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			port := freePort(t)
+
+			runErr := make(chan error, 1)
+			go func() { runErr <- Run(fiber.New(), tt.host, port, zap.NewNop()) }()
+
+			waitForPort(t, port)
+
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort(external, port), time.Second)
+			if err == nil {
+				_ = conn.Close()
+			}
+
+			assert.Equal(t, tt.wantExternal, err == nil, "reachable on %s", external)
+
+			require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
+			require.NoError(t, <-runErr)
+		})
+	}
+}
+
+// nonLoopbackIPv4 returns one of this machine's addresses other than
+// loopback, the address a service bound to 127.0.0.1 must not answer on.
+func nonLoopbackIPv4(t *testing.T) string {
+	t.Helper()
+
+	addrs, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && !ipNet.IP.IsLoopback() && ipNet.IP.To4() != nil {
+			return ipNet.IP.String()
+		}
+	}
+
+	t.Skip("no non-loopback IPv4 address to dial")
+
+	return ""
 }
 
 func freePort(t *testing.T) string {

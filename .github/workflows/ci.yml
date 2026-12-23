@@ -107,31 +107,21 @@ jobs:
           echo "| \`${{ matrix.module }}\` | $total |" >> "$GITHUB_STEP_SUMMARY"
 
   docker:
-    name: docker (${{ matrix.service }})
+    name: docker
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Every service with a Dockerfile. Add new services here.
-        service:
-          - auth-service
-          - event-service
-          - gateway
-          - user-service
-          - venue-service
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
-      # Build only; images are not pushed anywhere yet.
+      # The one image every service runs from (root Dockerfile). Build only;
+      # it is not pushed anywhere, Render builds its own.
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: services/${{ matrix.service }}/Dockerfile
           push: false
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          cache-from: type=gha,scope=roundup
+          cache-to: type=gha,mode=max,scope=roundup
 
   # The only check the main-branch ruleset requires. Matrix job names change
   # when modules are added, so the ruleset points here instead of at them.

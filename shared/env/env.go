@@ -25,6 +25,7 @@ const (
 
 // Keys every service reads, so each config spells them the same way.
 const (
+	KeyHost        = "HOST"
 	KeyPort        = "PORT"
 	KeyLogLevel    = "LOG_LEVEL"
 	KeyPostgresDSN = "POSTGRES_DSN"

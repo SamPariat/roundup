@@ -1,5 +1,6 @@
-// Package middleware holds the gateway's identity middleware: the only place
-// where a caller's identity is established for the rest of the system.
+// Package middleware holds the gateway's own middleware: identity, the only
+// place where a caller's identity is established for the rest of the system,
+// plus CORS, the auth rate limit and the client-IP config.
 package middleware
 
 import (
