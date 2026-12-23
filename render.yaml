@@ -32,7 +32,7 @@ services:
         sync: false
       - key: VENUE__GOOGLE_MAPS_API_KEY
         sync: false
-      - key: GATEWAY__JWT_PUBLIC_KEY
+      - key: GATEWAY__JWT_PUBLIC_KEYS
         sync: false
       # The static site's https origin.
       - key: GATEWAY__CORS_ALLOWED_ORIGINS

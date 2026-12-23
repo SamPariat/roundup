@@ -34,8 +34,9 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, "beta", cfg.Env)
 	assert.Equal(t, "3001", cfg.Port)
 	assert.Empty(t, cfg.Host, "listen on every interface unless HOST is set")
-	assert.Equal(t, 15*time.Minute, cfg.AccessTokenTTL)
+	assert.Equal(t, 5*time.Minute, cfg.AccessTokenTTL)
 	assert.Equal(t, 720*time.Hour, cfg.RefreshTokenTTL)
+	assert.Equal(t, 2160*time.Hour, cfg.SessionMaxAge)
 	assert.NotNil(t, cfg.JWTPrivateKey)
 	assert.True(t, cfg.CookieSecure, "the web cookie is Secure unless turned off")
 }
@@ -68,8 +69,9 @@ func TestLoadPanics(t *testing.T) {
 	}{
 		{"DevCodeInProd", map[string]string{"APP_ENV": "prod", "OTP_DEV_CODE": "123456"}},
 		{"BadPrivateKey", map[string]string{"JWT_PRIVATE_KEY": "not a key"}},
-		{"BadTTL", map[string]string{"ACCESS_TOKEN_TTL": "fifteen minutes"}},
+		{"BadTTL", map[string]string{"ACCESS_TOKEN_TTL": "five minutes"}},
 		{"NegativeTTL", map[string]string{"REFRESH_TOKEN_TTL": "-1h"}},
+		{"BadSessionMaxAge", map[string]string{"SESSION_MAX_AGE": "90d"}},
 		{"MissingUserServiceURL", map[string]string{"USER_SERVICE_URL": ""}},
 	}
 

@@ -53,6 +53,13 @@ func TestLoggingRedactsSensitiveQueryKeys(t *testing.T) {
 	assert.Equal(t, map[string]any{"code": redacted, "refreshToken": redacted, "phone": redacted}, lines.req["query"])
 }
 
+// Query binding ignores case too.
+func TestLoggingRedactsAndRoundsQueryKeysWhateverTheirCase(t *testing.T) {
+	lines := getLogged(t, "/venues?RefreshToken=abc&CODE=1&LAT=12.971598&Lng=home")
+
+	assert.Equal(t, map[string]any{"RefreshToken": redacted, "CODE": redacted, "LAT": "12.97", "Lng": redacted}, lines.req["query"])
+}
+
 func TestLoggingKeepsLongQueryValuesWhole(t *testing.T) {
 	cursor := strings.Repeat("x", 4<<10)
 	lines := getLogged(t, "/venues?cursor="+cursor)

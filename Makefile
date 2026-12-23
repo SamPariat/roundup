@@ -79,19 +79,23 @@ services-logs:
 
 # Generates an Ed25519 keypair for access tokens: the private key goes to
 # auth-service (signs), the public key to the gateway (verifies). Run after
-# `make setup`. Keeps an existing key; delete JWT_PRIVATE_KEY to regenerate both.
+# `make setup`. Keeps an existing private key, and writes its public key to the
+# gateway if that has none; delete JWT_PRIVATE_KEY to regenerate both.
 jwt-keys:
-	@if grep -q '^JWT_PRIVATE_KEY=".\{1,\}"' $(AUTH_DIR)/.env.beta 2>/dev/null; then \
-		echo "keep    JWT keys (delete JWT_PRIVATE_KEY in $(AUTH_DIR)/.env.beta to regenerate)"; \
-	else \
-		key=$$(openssl genpkey -algorithm ed25519) && \
-		pub=$$(printf '%s\n' "$$key" | openssl pkey -pubout) && \
-		{ grep -v '^JWT_PRIVATE_KEY=' $(AUTH_DIR)/.env.beta 2>/dev/null; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $(AUTH_DIR)/.env.beta.tmp && \
-		mv $(AUTH_DIR)/.env.beta.tmp $(AUTH_DIR)/.env.beta && \
-		{ grep -v '^JWT_PUBLIC_KEY=' $(GATEWAY_DIR)/.env.beta 2>/dev/null; printf 'JWT_PUBLIC_KEY="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $(GATEWAY_DIR)/.env.beta.tmp && \
-		mv $(GATEWAY_DIR)/.env.beta.tmp $(GATEWAY_DIR)/.env.beta && \
-		echo "created JWT keypair: private → $(AUTH_DIR)/.env.beta, public → $(GATEWAY_DIR)/.env.beta"; \
-	fi
+	@set -e; auth=$(AUTH_DIR)/.env.beta; gateway=$(GATEWAY_DIR)/.env.beta; \
+	if ! grep -q '^JWT_PRIVATE_KEY=".\{1,\}"' $$auth 2>/dev/null; then \
+		key=$$(openssl genpkey -algorithm ed25519); \
+		{ grep -v '^JWT_PRIVATE_KEY=' $$auth 2>/dev/null || true; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$auth.tmp; \
+		mv $$auth.tmp $$auth; \
+		echo "created JWT private key → $$auth"; \
+	elif grep -q '^JWT_PUBLIC_KEYS=".\{1,\}"' $$gateway 2>/dev/null; then \
+		echo "keep    JWT keys (delete JWT_PRIVATE_KEY in $$auth to regenerate)"; \
+		exit 0; \
+	fi; \
+	pub=$$(sed -n 's/^JWT_PRIVATE_KEY="\(.*\)"$$/\1/p' $$auth | awk '{gsub(/\\n/, "\n")} 1' | openssl pkey -pubout); \
+	{ grep -v '^JWT_PUBLIC_KEYS\{0,1\}=' $$gateway 2>/dev/null || true; printf 'JWT_PUBLIC_KEYS="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$gateway.tmp; \
+	mv $$gateway.tmp $$gateway; \
+	echo "wrote JWT public key → $$gateway"
 
 auth-migrate-up:
 	goose -dir $(AUTH_MIGRATIONS_DIR) postgres "$(POSTGRES_DSN)" up

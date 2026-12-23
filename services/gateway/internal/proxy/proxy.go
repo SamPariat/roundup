@@ -30,6 +30,10 @@ func allowInternalUpstreams() {
 	})
 }
 
+// errPathChanges refuses a request whose path would reach the upstream
+// different from how it was matched.
+var errPathChanges = errors.New("invalid path")
+
 // corsHeader is one response header the cors middleware set.
 type corsHeader struct{ key, value []byte }
 
@@ -51,11 +55,19 @@ func corsHeaders(c fiber.Ctx) []corsHeader {
 // path, query, headers and body — to the service at baseURL (from config,
 // never from the request), and relays its response. The request ID is passed
 // along so upstream logs can be matched with the gateway's. An unreachable or
-// slow upstream yields 502; a path the proxy refuses to forward yields 400.
+// slow upstream yields 502; a path that would change on the way, or that the
+// proxy refuses, yields 400.
 func To(baseURL string, timeout time.Duration) fiber.Handler {
 	allowInternalUpstreams()
 
 	return func(c fiber.Ctx) error {
+		// Routes match the path as sent, but it is forwarded decoded and with
+		// ".." resolved: "/squads/..%2fusers" would pass as a squad and arrive
+		// at user-service's internal create route.
+		if c.Path() != string(c.Request().URI().Path()) {
+			return response.Error(c, fiber.StatusBadRequest, errPathChanges)
+		}
+
 		id := sharedmw.RequestIDFrom(c)
 		if id != "" {
 			c.Request().Header.Set(sharedmw.RequestIDHeader, id)

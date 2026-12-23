@@ -12,7 +12,7 @@ VALUES ($1, $2, $3);
 -- name: GetRefreshToken :one
 -- Looks a refresh token up by hash, with its session's user and revocation
 -- state, so a refresh can be checked in one query.
-SELECT rt.id, rt.session_id, s.user_id, rt.expires_at, rt.used_at, s.revoked_at
+SELECT rt.id, rt.session_id, s.user_id, rt.expires_at, rt.used_at, s.revoked_at, s.created_at AS session_created_at
 FROM refresh_tokens rt
          JOIN sessions s ON s.id = rt.session_id
 WHERE rt.token_hash = $1;
@@ -30,4 +30,19 @@ WHERE id = $1
 UPDATE sessions
 SET revoked_at = NOW()
 WHERE id = $1
+  AND revoked_at IS NULL;
+
+-- name: DeleteExpiredRefreshTokens :exec
+-- Removes a session's expired tokens. Used tokens that have not expired stay:
+-- they are how reuse is detected.
+DELETE
+FROM refresh_tokens
+WHERE session_id = $1
+  AND expires_at <= NOW();
+
+-- name: RevokeUserSessions :exec
+-- Ends every session of a user.
+UPDATE sessions
+SET revoked_at = NOW()
+WHERE user_id = $1
   AND revoked_at IS NULL;

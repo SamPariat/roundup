@@ -18,7 +18,7 @@ type otpFixture struct {
 	users    *domaintest.UserDirectory
 	sessions *domaintest.SessionRepo
 	clock    *domaintest.Clock
-	pub      []byte
+	keys     authtoken.KeySet
 }
 
 func newOTPFixture(t *testing.T, devCode string) *otpFixture {
@@ -30,11 +30,11 @@ func newOTPFixture(t *testing.T, devCode string) *otpFixture {
 		otps:     &domaintest.OTPRepo{Clock: clk},
 		sender:   domaintest.NewOTPSender(),
 		users:    &domaintest.UserDirectory{Created: true},
-		sessions: domaintest.NewSessionRepo(),
+		sessions: domaintest.NewSessionRepo(clk),
 		clock:    clk,
-		pub:      pub,
+		keys:     authtoken.NewKeySet(pub),
 	}
-	issuer := NewTokenIssuer(priv, 15*time.Minute, 30*24*time.Hour)
+	issuer := NewTokenIssuer(priv, 5*time.Minute, 30*day, 90*day)
 	issuer.now = clk.Now
 	f.uc = NewOTPUseCase(f.otps, f.sender, f.users, f.sessions, issuer, devCode)
 	f.uc.now = clk.Now
@@ -96,7 +96,7 @@ func TestVerifyCorrectCodeLogsIn(t *testing.T) {
 	assert.True(t, result.IsNewUser)
 	assert.NotEmpty(t, result.RefreshToken)
 
-	claims, err := authtoken.Verify(f.pub, result.AccessToken)
+	claims, err := authtoken.Verify(f.keys, result.AccessToken)
 	require.NoError(t, err, "access token must verify with the matching public key")
 	assert.Equal(t, domaintest.UserID, claims.UserID)
 

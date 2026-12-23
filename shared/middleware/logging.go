@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -36,7 +37,8 @@ const (
 // lines group by route); the response line adds the status and latency. The
 // JSON request body goes on the request line as reqBody and the JSON
 // response body on the response line as respBody, each whole and compacted
-// onto one line, with sensitive keys redacted (see redact). Non-JSON bodies
+// onto one line, with sensitive keys redacted (see redact). A body that claims
+// to be JSON but doesn't parse is logged only as its length. Non-JSON bodies
 // (e.g. streamed files) are never read.
 func Logging(log *zap.Logger, mode LogMode) fiber.Handler {
 	handler := fullLog(log)
@@ -175,8 +177,9 @@ func isJSON(contentType string) bool {
 }
 
 // bodyField turns a body into a log field that keeps the line single-line:
-// valid JSON is redacted and compacted and logged as nested JSON; anything
-// else is logged whole as an escaped string. An empty body adds nothing.
+// valid JSON is redacted and compacted and logged as nested JSON. Of anything
+// else only the length is logged: it can't be redacted, and a truncated body
+// may still hold a token. An empty body adds nothing.
 func bodyField(key string, b []byte) zap.Field {
 	if len(b) == 0 {
 		return zap.Skip()
@@ -184,7 +187,7 @@ func bodyField(key string, b []byte) zap.Field {
 
 	out, ok := redact(b)
 	if !ok {
-		return zap.ByteString(key, b)
+		return zap.String(key, fmt.Sprintf("[invalid JSON, %d bytes]", len(b)))
 	}
 
 	// Reflect, not Any: it goes through encoding/json, which writes a

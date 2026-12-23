@@ -33,7 +33,11 @@ func (u *TokenUseCase) Refresh(ctx context.Context, token string) (*domain.Token
 		return nil, err
 	}
 
-	if stored.SessionRevoked || !u.now().Before(stored.ExpiresAt) {
+	// Checked against the session too: a token issued before the max age
+	// existed can expire later than its session does.
+	expiresAt := u.issuer.refreshExpiresAt(stored.SessionCreatedAt)
+
+	if now := u.now(); stored.SessionRevoked || !now.Before(stored.ExpiresAt) || !now.Before(expiresAt) {
 		return nil, domain.ErrInvalidRefreshToken
 	}
 
@@ -49,8 +53,6 @@ func (u *TokenUseCase) Refresh(ctx context.Context, token string) (*domain.Token
 	if err != nil {
 		return nil, err
 	}
-
-	expiresAt := u.now().Add(u.issuer.refreshTTL)
 
 	if err := u.sessions.Rotate(ctx, stored.ID, stored.SessionID, hash, expiresAt); err != nil {
 		return nil, err
@@ -69,4 +71,11 @@ func (u *TokenUseCase) Logout(ctx context.Context, token string) error {
 	}
 
 	return u.sessions.Revoke(ctx, stored.SessionID)
+}
+
+// LogoutAll revokes every session of userID, logging them out on all devices.
+// Access tokens already issued keep working until they expire (at most 5
+// minutes). Logging out twice is not an error.
+func (u *TokenUseCase) LogoutAll(ctx context.Context, userID string) error {
+	return u.sessions.RevokeAll(ctx, userID)
 }

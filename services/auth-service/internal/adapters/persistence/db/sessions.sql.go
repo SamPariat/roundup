@@ -43,20 +43,35 @@ func (q *Queries) CreateSession(ctx context.Context, userID uuid.UUID) (uuid.UUI
 	return id, err
 }
 
+const deleteExpiredRefreshTokens = `-- name: DeleteExpiredRefreshTokens :exec
+DELETE
+FROM refresh_tokens
+WHERE session_id = $1
+  AND expires_at <= NOW()
+`
+
+// Removes a session's expired tokens. Used tokens that have not expired stay:
+// they are how reuse is detected.
+func (q *Queries) DeleteExpiredRefreshTokens(ctx context.Context, sessionID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteExpiredRefreshTokens, sessionID)
+	return err
+}
+
 const getRefreshToken = `-- name: GetRefreshToken :one
-SELECT rt.id, rt.session_id, s.user_id, rt.expires_at, rt.used_at, s.revoked_at
+SELECT rt.id, rt.session_id, s.user_id, rt.expires_at, rt.used_at, s.revoked_at, s.created_at AS session_created_at
 FROM refresh_tokens rt
          JOIN sessions s ON s.id = rt.session_id
 WHERE rt.token_hash = $1
 `
 
 type GetRefreshTokenRow struct {
-	ID        int64              `json:"id"`
-	SessionID uuid.UUID          `json:"session_id"`
-	UserID    uuid.UUID          `json:"user_id"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
-	UsedAt    pgtype.Timestamptz `json:"used_at"`
-	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	ID               int64              `json:"id"`
+	SessionID        uuid.UUID          `json:"session_id"`
+	UserID           uuid.UUID          `json:"user_id"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	UsedAt           pgtype.Timestamptz `json:"used_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	SessionCreatedAt pgtype.Timestamptz `json:"session_created_at"`
 }
 
 // Looks a refresh token up by hash, with its session's user and revocation
@@ -71,6 +86,7 @@ func (q *Queries) GetRefreshToken(ctx context.Context, tokenHash []byte) (GetRef
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.RevokedAt,
+		&i.SessionCreatedAt,
 	)
 	return i, err
 }
@@ -102,5 +118,18 @@ WHERE id = $1
 // Ends a session; every refresh token in it stops working.
 func (q *Queries) RevokeSession(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, revokeSession, id)
+	return err
+}
+
+const revokeUserSessions = `-- name: RevokeUserSessions :exec
+UPDATE sessions
+SET revoked_at = NOW()
+WHERE user_id = $1
+  AND revoked_at IS NULL
+`
+
+// Ends every session of a user.
+func (q *Queries) RevokeUserSessions(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeUserSessions, userID)
 	return err
 }

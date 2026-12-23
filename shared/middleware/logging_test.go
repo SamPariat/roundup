@@ -248,11 +248,26 @@ func TestLoggingRedactsSensitiveKeys(t *testing.T) {
 	)
 }
 
-func TestLoggingKeepsInvalidJSONAsString(t *testing.T) {
-	lines := postJSON(t, LogFull, `{"phone":`, `{"a":1} trailing`)
+// Sensitive keys can't be found in a body that doesn't parse, so none of it
+// is logged.
+func TestLoggingLogsOnlyTheLengthOfInvalidJSON(t *testing.T) {
+	lines := postJSON(t, LogFull, `{"refreshToken":"secret"`, `{"a":1} trailing`)
 
-	assert.Equal(t, `{"phone":`, lines.req["reqBody"])
-	assert.Equal(t, `{"a":1} trailing`, lines.resp["respBody"])
+	assert.Equal(t, "[invalid JSON, 24 bytes]", lines.req["reqBody"])
+	assert.Equal(t, "[invalid JSON, 16 bytes]", lines.resp["respBody"])
+}
+
+// encoding/json binds object keys ignoring case, so these all work as requests.
+func TestLoggingRedactsSensitiveKeysWhateverTheirCase(t *testing.T) {
+	lines := postJSON(t, LogFull,
+		`{"RefreshToken":"r","ACCESSTOKEN":"a","Code":"1","PHONE":"p","Phones":["p"]}`,
+		`{"data":{"refre\u017fhToken":"r"}}`,
+	)
+
+	assert.Equal(t, map[string]any{
+		"RefreshToken": redacted, "ACCESSTOKEN": redacted, "Code": redacted, "PHONE": redacted, "Phones": redacted,
+	}, lines.req["reqBody"])
+	assert.Equal(t, map[string]any{"data": map[string]any{"refre\u017fhToken": redacted}}, lines.resp["respBody"])
 }
 
 func TestLoggingSkipsNonJSONResponse(t *testing.T) {

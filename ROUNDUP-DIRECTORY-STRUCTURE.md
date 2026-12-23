@@ -126,7 +126,7 @@ Only the parts that differ from the template are listed. Built services are docu
 
 ```
 internal/
-├── config/config.go                     # upstream URLs, JWT_PUBLIC_KEY, timeout, CORS origins
+├── config/config.go                     # upstream URLs, JWT_PUBLIC_KEYS, timeout, CORS origins
 ├── proxy/proxy.go                       # forward to an upstream (path, query, X-Request-Id)
 ├── middleware/identity.go               # StripIdentity + RequireAuth (Ed25519, sets X-User-ID)
 └── transport/http/router.go             # public vs protected routes → upstream per prefix; only /api/v1 is mounted

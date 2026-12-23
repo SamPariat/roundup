@@ -236,12 +236,14 @@ All third-party services have free sandbox or test modes. No real money changes 
 
 <br>
 
-No Firebase Auth. auth-service sends a one-time code by SMS and issues its own tokens: a 15-minute access JWT signed with **Ed25519**, and a 30-day refresh token that rotates on every use. In beta, codes are written to auth-service's log instead of sent, and `OTP_DEV_CODE` is also accepted (auth-service refuses to start if it is set with `APP_ENV=prod`).
+No Firebase Auth. auth-service sends a one-time code by SMS and issues its own tokens: a 5-minute access JWT signed with **Ed25519**, and a 30-day refresh token that rotates on every use. A session ends 90 days after login, however often it was refreshed. `DELETE /api/v1/auth/sessions` logs a user out everywhere. In beta, codes are written to auth-service's log instead of sent, and `OTP_DEV_CODE` is also accepted (auth-service refuses to start if it is set with `APP_ENV=prod`).
 
 ```bash
 make setup      # creates services/*/.env.beta
 make jwt-keys   # private key → auth-service/.env.beta, public key → gateway/.env.beta
 ```
+
+Run `make jwt-keys` after pulling. The gateway now reads `JWT_PUBLIC_KEYS`, and the command writes it from your existing private key.
 
 ```env
 # services/auth-service/.env.beta
@@ -249,7 +251,9 @@ JWT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n…"   # written by make jwt-keys
 OTP_DEV_CODE="123456"
 ```
 
-Only auth-service holds the private key; the gateway verifies tokens with the public key and can't mint them. Use a separate keypair per environment.
+Only auth-service holds the private key; the gateway verifies tokens with the public keys in `JWT_PUBLIC_KEYS` and can't mint them. Use a separate keypair per environment.
+
+To replace a key, put the old and new public keys in `JWT_PUBLIC_KEYS` (one PEM block after the other) and restart the gateway. Then switch auth-service to the new private key. Remove the old public key 5 minutes later.
 
 **Web clients.** A request with `X-Client: web` gets the refresh token as an httpOnly `roundup_refresh` cookie (`SameSite=Strict`, `Path=/api/v1/auth`) instead of in the response body; refresh and logout then read it from the cookie. Native apps keep the token in the body. Two settings make this work in a browser:
 
@@ -365,7 +369,7 @@ Or use the Makefile shortcuts: `make auth-run`, `make user-run`, `make event-run
 
 | Status | Service | Port | What it does |
 | --- | --- | --- | --- |
-| Live | gateway | 8080 | Routes `/api/v1`, verifies access tokens, rate-limits sign-in |
+| Live | gateway | 8080 | Routes `/api/v1`, verifies access tokens, rate-limits the auth routes |
 | Live | auth-service | 3001 | Phone OTP sign-in, Ed25519 access and refresh tokens |
 | Live | user-service | 3002 | Profiles, squads and members, device tokens |
 | Live | event-service | 3003 | Events, RSVPs, place suggestions, open votes |

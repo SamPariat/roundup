@@ -10,10 +10,7 @@ import (
 // locationKeys are query parameters holding where a user is. They are logged
 // rounded to locationPlaces decimal places, about 1.1 km, which is enough to
 // debug "no results here" without logs keeping anyone's exact location.
-var locationKeys = map[string]struct{}{
-	"lat": {},
-	"lng": {},
-}
+var locationKeys = []string{"lat", "lng"}
 
 // locationPlaces is how many decimal places a logged location keeps.
 const locationPlaces = 2
@@ -40,11 +37,11 @@ func queryField(c fiber.Ctx) zap.Field {
 // key's value redacted, a location rounded (or redacted when it isn't a
 // number, since it could then hold anything), and any other value whole.
 func loggedQueryValue(key, value string) string {
-	if _, ok := sensitiveKeys[key]; ok {
+	if hasKey(sensitiveKeys, key) {
 		return redacted
 	}
 
-	if _, ok := locationKeys[key]; ok {
+	if hasKey(locationKeys, key) {
 		f, err := strconv.ParseFloat(value, 64)
 		if err != nil {
 			return redacted

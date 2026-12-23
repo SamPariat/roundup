@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,16 +17,18 @@ import (
 )
 
 type call struct {
+	method     string // POST when empty
 	path, body string
 	web        bool
 	cookie     string
+	userID     string // X-User-ID, set by the gateway
 }
 
 func send(t *testing.T, h *AuthHandler, in call) *http.Response {
 	t.Helper()
 
 	app := newApp(h)
-	req := httptest.NewRequest(http.MethodPost, in.path, strings.NewReader(in.body))
+	req := httptest.NewRequest(cmp.Or(in.method, http.MethodPost), in.path, strings.NewReader(in.body))
 
 	if in.body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -37,6 +40,10 @@ func send(t *testing.T, h *AuthHandler, in call) *http.Response {
 
 	if in.cookie != "" {
 		req.Header.Set("Cookie", "roundup_refresh="+in.cookie)
+	}
+
+	if in.userID != "" {
+		req.Header.Set("X-User-ID", in.userID)
 	}
 
 	resp, err := app.Test(req)
@@ -87,8 +94,8 @@ func newTestHandler(t *testing.T, secure bool) (*AuthHandler, *application.OTPUs
 
 	_, priv := domaintest.NewKeys(t)
 	sender := domaintest.NewOTPSender()
-	sessions := domaintest.NewSessionRepo()
-	issuer := application.NewTokenIssuer(priv, 15*time.Minute, 720*time.Hour)
+	sessions := domaintest.NewSessionRepo(&domaintest.Clock{T: time.Now()})
+	issuer := application.NewTokenIssuer(priv, 5*time.Minute, 720*time.Hour, 2160*time.Hour)
 	otp := application.NewOTPUseCase(
 		&domaintest.OTPRepo{Clock: domaintest.NewClock()},
 		sender,
@@ -105,6 +112,7 @@ const (
 	verifyPath  = "/api/v1/auth/otp/verify"
 	refreshPath = "/api/v1/auth/refresh"
 	logoutPath  = "/api/v1/auth/logout"
+	sessionPath = "/api/v1/auth/sessions"
 )
 
 // verifyBody requests a code for domaintest.Phone and returns the verify body
@@ -291,6 +299,47 @@ func TestLogoutNativeUsesBodyAndSetsNoCookie(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Nil(t, refreshCookieOf(t, resp))
 	assertLoggedOut(t, h, token)
+}
+
+func logoutAll(web bool, userID string) call {
+	return call{method: http.MethodDelete, path: sessionPath, web: web, userID: userID}
+}
+
+func TestLogoutAllEndsEverySession(t *testing.T) {
+	h, otp, sender := newTestHandler(t, true)
+	first := login(t, h, otp, sender)
+	second := login(t, h, otp, sender)
+
+	resp := send(t, h, logoutAll(false, domaintest.UserID))
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Nil(t, refreshCookieOf(t, resp))
+	assertLoggedOut(t, h, first)
+	assertLoggedOut(t, h, second)
+
+	resp = send(t, h, logoutAll(false, domaintest.UserID))
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode, "logging out twice is not an error")
+}
+
+func TestLogoutAllWebClearsCookie(t *testing.T) {
+	h, _, _ := newTestHandler(t, true)
+
+	resp := send(t, h, logoutAll(true, domaintest.UserID))
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assertCookieCleared(t, resp)
+}
+
+func TestLogoutAllWithoutUserIDIsUnauthorized(t *testing.T) {
+	h, otp, sender := newTestHandler(t, true)
+	token := login(t, h, otp, sender)
+
+	resp := send(t, h, logoutAll(false, ""))
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	resp = send(t, h, call{path: refreshPath, body: refreshBody(token)})
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "nothing was revoked")
 }
 
 // assertLoggedOut checks the session is over: its refresh token no longer works.

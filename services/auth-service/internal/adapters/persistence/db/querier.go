@@ -22,6 +22,9 @@ type Querier interface {
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	// Starts a login session for a user and returns its ID.
 	CreateSession(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
+	// Removes a session's expired tokens. Used tokens that have not expired stay:
+	// they are how reuse is detected.
+	DeleteExpiredRefreshTokens(ctx context.Context, sessionID uuid.UUID) error
 	// Returns the most recent code for a phone; only that one can be verified.
 	// id breaks ties between codes created in the same instant.
 	GetLatestOTPCode(ctx context.Context, phone string) (OtpCode, error)
@@ -35,6 +38,8 @@ type Querier interface {
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	// Ends a session; every refresh token in it stops working.
 	RevokeSession(ctx context.Context, id uuid.UUID) error
+	// Ends every session of a user.
+	RevokeUserSessions(ctx context.Context, userID uuid.UUID) error
 }
 
 var _ Querier = (*Queries)(nil)

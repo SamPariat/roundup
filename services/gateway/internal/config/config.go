@@ -4,7 +4,6 @@
 package config
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"time"
 
@@ -34,9 +33,10 @@ type Config struct {
 	// Upstreams are the base URLs requests are forwarded to. Required.
 	Upstreams Upstreams
 
-	// JWTPublicKey verifies access tokens minted by auth-service. Parsed from
-	// the PEM in JWT_PUBLIC_KEY (see `make jwt-keys`). Required.
-	JWTPublicKey ed25519.PublicKey
+	// JWTPublicKeys verify access tokens minted by auth-service. Parsed from
+	// the PEM blocks in JWT_PUBLIC_KEYS (see `make jwt-keys`); there are two
+	// while the signing key is being replaced. Required.
+	JWTPublicKeys authtoken.KeySet
 
 	// UpstreamTimeout bounds each forwarded request. Defaults to defaultUpstreamTimeout.
 	UpstreamTimeout time.Duration
@@ -79,9 +79,9 @@ type Upstreams struct {
 func Load() *Config {
 	appEnv := env.Load()
 
-	publicKey, err := authtoken.ParsePublicKeyPEM(env.Require("JWT_PUBLIC_KEY"))
+	publicKeys, err := authtoken.ParsePublicKeysPEM(env.Require("JWT_PUBLIC_KEYS"))
 	if err != nil {
-		panic(fmt.Sprintf("JWT_PUBLIC_KEY: %v", err))
+		panic(fmt.Sprintf("JWT_PUBLIC_KEYS: %v", err))
 	}
 
 	return &Config{
@@ -95,7 +95,7 @@ func Load() *Config {
 			Event: env.Require("EVENT_SERVICE_URL"),
 			Venue: env.Require("VENUE_SERVICE_URL"),
 		},
-		JWTPublicKey:       publicKey,
+		JWTPublicKeys:      publicKeys,
 		UpstreamTimeout:    env.Duration("UPSTREAM_TIMEOUT", defaultUpstreamTimeout),
 		DocsEnabled:        env.Get("DOCS_ENABLED", "") == "true",
 		MetricsEnabled:     env.Get("METRICS_ENABLED", "") == "true",

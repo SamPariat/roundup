@@ -36,11 +36,15 @@ type SessionRepository interface {
 	FindRefreshToken(ctx context.Context, tokenHash []byte) (*StoredRefreshToken, error)
 
 	// Rotate marks token oldID used and adds a new token to the same session,
-	// atomically. Returns ErrInvalidRefreshToken if oldID was already used.
+	// atomically, and deletes the session's expired tokens. Returns
+	// ErrInvalidRefreshToken if oldID was already used.
 	Rotate(ctx context.Context, oldID int64, sessionID string, newHash []byte, expiresAt time.Time) error
 
 	// Revoke ends the session; none of its refresh tokens work afterwards.
 	Revoke(ctx context.Context, sessionID string) error
+
+	// RevokeAll ends every session of userID. Having none is not an error.
+	RevokeAll(ctx context.Context, userID string) error
 }
 
 // OTPSender delivers a code to a phone, by SMS in production.

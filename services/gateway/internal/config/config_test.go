@@ -25,7 +25,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("USER_SERVICE_URL", "http://localhost:3002")
 	t.Setenv("EVENT_SERVICE_URL", "http://localhost:3003")
 	t.Setenv("VENUE_SERVICE_URL", "http://localhost:3006")
-	t.Setenv("JWT_PUBLIC_KEY", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
+	t.Setenv("JWT_PUBLIC_KEYS", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -37,7 +37,7 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Empty(t, cfg.Host, "listen on every interface unless HOST is set")
 	assert.Equal(t, 10*time.Second, cfg.UpstreamTimeout)
 	assert.Equal(t, "http://localhost:3002", cfg.Upstreams.User)
-	assert.NotNil(t, cfg.JWTPublicKey)
+	assert.Len(t, cfg.JWTPublicKeys, 1)
 	assert.Empty(t, cfg.CORSAllowedOrigins, "CORS is off unless origins are configured")
 }
 
@@ -52,7 +52,8 @@ func TestLoadPanics(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"MissingEventURL": {"EVENT_SERVICE_URL": ""},
 		"MissingVenueURL": {"VENUE_SERVICE_URL": ""},
-		"BadPublicKey":    {"JWT_PUBLIC_KEY": "not a key"},
+		"BadPublicKey":    {"JWT_PUBLIC_KEYS": "not a key"},
+		"OldKeyNameOnly":  {"JWT_PUBLIC_KEYS": "", "JWT_PUBLIC_KEY": "not read"},
 		"BadTimeout":      {"UPSTREAM_TIMEOUT": "ten seconds"},
 	} {
 		t.Run(name, func(t *testing.T) {

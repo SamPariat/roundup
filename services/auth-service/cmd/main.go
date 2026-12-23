@@ -45,7 +45,7 @@ func main() {
 	otpSender := sms.NewConsoleSender(log)
 	userDirectory := users.NewUserServiceClient(cfg.UserServiceURL)
 
-	issuer := application.NewTokenIssuer(cfg.JWTPrivateKey, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	issuer := application.NewTokenIssuer(cfg.JWTPrivateKey, cfg.AccessTokenTTL, cfg.RefreshTokenTTL, cfg.SessionMaxAge)
 	otpUC := application.NewOTPUseCase(otpRepo, otpSender, userDirectory, sessionRepo, issuer, cfg.OTPDevCode)
 	tokenUC := application.NewTokenUseCase(sessionRepo, issuer)
 

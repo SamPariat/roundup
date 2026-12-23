@@ -169,7 +169,7 @@ func TestChildEnv(t *testing.T) {
 		"AUTH__PORT=9999",
 		"AUTH__JWT_PRIVATE_KEY=private",
 		"VENUE__GOOGLE_MAPS_API_KEY=maps",
-		"GATEWAY__JWT_PUBLIC_KEY=public",
+		"GATEWAY__JWT_PUBLIC_KEYS=public",
 		"OTHER__KEY=kept",
 	}
 
@@ -201,7 +201,7 @@ func TestChildEnv(t *testing.T) {
 		}
 
 		assert.NotContains(t, got, "GOOGLE_MAPS_API_KEY", "another service's secret")
-		assert.NotContains(t, got, "JWT_PUBLIC_KEY", "another service's secret")
+		assert.NotContains(t, got, "JWT_PUBLIC_KEYS", "another service's secret")
 	})
 
 	t.Run("Gateway", func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestChildEnv(t *testing.T) {
 		assert.Equal(t, "10000", got["PORT"], "the gateway takes Render's PORT")
 		assert.Contains(t, got, "HOST")
 		assert.Empty(t, got["HOST"], "the gateway listens on every interface")
-		assert.Equal(t, "public", got["JWT_PUBLIC_KEY"])
+		assert.Equal(t, "public", got["JWT_PUBLIC_KEYS"])
 		assert.Equal(t, "info", got["LOG_LEVEL"])
 		assert.NotContains(t, got, "POSTGRES_DSN")
 		assert.NotContains(t, got, "JWT_PRIVATE_KEY")
