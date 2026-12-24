@@ -20,7 +20,7 @@ type StoredRefreshToken struct {
 	// SessionCreatedAt is when the session began, at login.
 	SessionCreatedAt time.Time
 
-	// UsedAt is set once the token has been exchanged; nil while unused.
+	// UsedAt is when the token was first exchanged; nil while unused.
 	UsedAt *time.Time
 
 	// SessionRevoked reports whether the session was logged out or revoked.

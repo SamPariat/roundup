@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -77,8 +78,8 @@ func (i *TokenIssuer) pair(userID, refresh string, refreshExpiresAt time.Time) (
 	}, nil
 }
 
-// newRefreshToken returns 32 random bytes, base64url-encoded, and the hash to
-// store. The token has full entropy, so a fast SHA-256 is enough; slow hashes
+// newRefreshToken returns a session's first refresh token, 32 random bytes
+// base64url-encoded, and the hash to store. The token has full entropy, so a fast SHA-256 is enough; slow hashes
 // like bcrypt only matter for guessable secrets such as passwords.
 func newRefreshToken() (token string, hash []byte, err error) {
 	raw := make([]byte, refreshTokenBytes)
@@ -89,6 +90,16 @@ func newRefreshToken() (token string, hash []byte, err error) {
 	token = base64.RawURLEncoding.EncodeToString(raw)
 
 	return token, hashRefreshToken(token), nil
+}
+
+// nextRefreshToken derives the token that replaces old. A repeated refresh gets
+// the same one again, although only hashes are stored. The signing key keeps
+// anyone who holds an old token from computing the ones after it.
+func (i *TokenIssuer) nextRefreshToken(old string) string {
+	mac := hmac.New(sha256.New, i.privateKey.Seed())
+	mac.Write([]byte("refresh-token:" + old))
+
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // hashRefreshToken is the lookup key a refresh token is stored under.

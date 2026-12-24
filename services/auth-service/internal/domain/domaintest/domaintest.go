@@ -187,13 +187,14 @@ func (f *SessionRepo) FindRefreshToken(_ context.Context, hash []byte) (*domain.
 func (f *SessionRepo) Rotate(_ context.Context, oldID int64, sessionID string, newHash []byte, expiresAt time.Time) error {
 	for _, t := range f.tokens {
 		if t.ID == oldID {
-			if t.UsedAt != nil {
-				return domain.ErrInvalidRefreshToken
+			if t.UsedAt == nil {
+				now := f.clock.Now()
+				t.UsedAt = &now
 			}
 
-			now := f.clock.Now()
-			t.UsedAt = &now
-			f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: t.UserID, ExpiresAt: expiresAt, SessionCreatedAt: t.SessionCreatedAt}, newHash)
+			if _, ok := f.tokens[string(newHash)]; !ok {
+				f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: t.UserID, ExpiresAt: expiresAt, SessionCreatedAt: t.SessionCreatedAt}, newHash)
+			}
 
 			return nil
 		}

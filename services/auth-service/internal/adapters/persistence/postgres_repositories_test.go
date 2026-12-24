@@ -103,28 +103,35 @@ func TestSessionCreateAndFind(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
 }
 
-func TestSessionRotateMarksOldUsedOnce(t *testing.T) {
+func TestSessionRotateAgainChangesNothing(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
-	sessionID, err := repo.Create(ctx, userID, hash("refresh-1"), time.Now().Add(time.Hour))
-	require.NoError(t, err)
-	first, err := repo.FindRefreshToken(ctx, hash("refresh-1"))
+	sessionID, err := repo.Create(ctx, userID, hash("old"), time.Now().Add(time.Hour))
 	require.NoError(t, err)
 
-	require.NoError(t, repo.Rotate(ctx, first.ID, sessionID, hash("refresh-2"), time.Now().Add(time.Hour)))
+	rotate := func() (old, next *domain.StoredRefreshToken) {
+		t.Helper()
 
-	first, err = repo.FindRefreshToken(ctx, hash("refresh-1"))
-	require.NoError(t, err)
-	assert.NotNil(t, first.UsedAt)
+		old, err := repo.FindRefreshToken(ctx, hash("old"))
+		require.NoError(t, err)
+		require.NoError(t, repo.Rotate(ctx, old.ID, sessionID, hash("next"), time.Now().Add(time.Hour)))
 
-	second, err := repo.FindRefreshToken(ctx, hash("refresh-2"))
-	require.NoError(t, err)
-	assert.Equal(t, sessionID, second.SessionID, "rotation stays on the same session")
+		old, err = repo.FindRefreshToken(ctx, hash("old"))
+		require.NoError(t, err)
+		next, err = repo.FindRefreshToken(ctx, hash("next"))
+		require.NoError(t, err)
 
-	err = repo.Rotate(ctx, first.ID, sessionID, hash("refresh-3"), time.Now().Add(time.Hour))
-	require.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "a used token cannot rotate again")
-	_, err = repo.FindRefreshToken(ctx, hash("refresh-3"))
-	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "the failed rotation wrote nothing")
+		return old, next
+	}
+
+	old, next := rotate()
+	require.NotNil(t, old.UsedAt)
+	assert.Nil(t, next.UsedAt)
+	assert.Equal(t, sessionID, next.SessionID, "rotation stays on the same session")
+
+	oldAgain, nextAgain := rotate()
+	assert.Equal(t, old, oldAgain, "a repeat must not extend the reuse window")
+	assert.Equal(t, next, nextAgain, "a repeat must not replace the new token")
 }
 
 func TestSessionRevoke(t *testing.T) {
@@ -191,40 +198,58 @@ func TestSessionRevokeAll(t *testing.T) {
 	}
 }
 
-func TestSessionConcurrentRotationHasOneWinner(t *testing.T) {
-	const callers = 20
+// Half the callers repeat the previous token while the others already use the
+// one it led to, and all of them delete the session's expired tokens. Without
+// a common lock order, Postgres ends some of them as deadlocked.
+func TestSessionConcurrentRotationsAllSucceed(t *testing.T) {
+	const (
+		rounds  = 10
+		callers = 16
+		expired = 200
+	)
 
 	ctx := t.Context()
-	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
-	sessionID, err := repo.Create(ctx, userID, hash("first"), time.Now().Add(time.Hour))
+	pool := postgrestest.New(t, migrationsDir)
+	repo := NewPostgresSessionRepository(pool)
+	later := time.Now().Add(time.Hour)
+	token := func(n int) []byte { return hash(fmt.Sprintf("token-%d", n)) }
+
+	sessionID, err := repo.Create(ctx, userID, token(0), later)
 	require.NoError(t, err)
-	first, err := repo.FindRefreshToken(ctx, hash("first"))
-	require.NoError(t, err)
 
-	start := make(chan struct{})
-	results := make(chan error, callers)
+	rotate := func(n int) error {
+		old, err := repo.FindRefreshToken(ctx, token(n))
+		if err != nil {
+			return err
+		}
 
-	for i := range callers {
-		go func() {
-			<-start
-
-			results <- repo.Rotate(ctx, first.ID, sessionID, hash(fmt.Sprintf("next-%d", i)), time.Now().Add(time.Hour))
-		}()
+		return repo.Rotate(ctx, old.ID, sessionID, token(n+1), later)
 	}
+	require.NoError(t, rotate(0))
 
-	close(start)
+	for round := range rounds {
+		_, err := pool.Exec(ctx, `INSERT INTO refresh_tokens (session_id, token_hash, expires_at)
+			SELECT $1, sha256(($2 || n)::bytea), NOW() - INTERVAL '1 hour' FROM generate_series(1, $3::int) n`,
+			sessionID, fmt.Sprintf("expired-%d-", round), expired)
+		require.NoError(t, err)
 
-	wins := 0
+		start := make(chan struct{})
+		results := make(chan error, callers)
 
-	for range callers {
-		if err := <-results; err == nil {
-			wins++
-		} else {
-			require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
+		for i := range callers {
+			go func() {
+				<-start
+
+				results <- rotate(round + i%2)
+			}()
+		}
+
+		close(start)
+
+		for range callers {
+			require.NoError(t, <-results)
 		}
 	}
-
-	assert.Equal(t, 1, wins)
 }
 
 // A refresh that already passed its checks can still rotate after a logout

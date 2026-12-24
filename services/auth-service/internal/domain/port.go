@@ -36,8 +36,8 @@ type SessionRepository interface {
 	FindRefreshToken(ctx context.Context, tokenHash []byte) (*StoredRefreshToken, error)
 
 	// Rotate marks token oldID used and adds a new token to the same session,
-	// atomically, and deletes the session's expired tokens. Returns
-	// ErrInvalidRefreshToken if oldID was already used.
+	// atomically, and deletes the session's expired tokens. Repeating it with the
+	// same new token changes nothing: oldID keeps the time of its first use.
 	Rotate(ctx context.Context, oldID int64, sessionID string, newHash []byte, expiresAt time.Time) error
 
 	// Revoke ends the session; none of its refresh tokens work afterwards.

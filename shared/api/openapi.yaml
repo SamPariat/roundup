@@ -147,8 +147,10 @@ paths:
       operationId: refreshTokens
       summary: Rotate the token pair
       description: |
-        Returns a new access and refresh token. The old refresh token stops
-        working; presenting it again revokes the whole session.
+        Returns a new access and refresh token. The old refresh token works for
+        another 10 seconds and returns the same new refresh token, so a repeated
+        request does not log the user out. Presenting it after that revokes the
+        whole session.
 
         A session ends 90 days after login, however often it was refreshed. After
         that this answers 401 and the user logs in again. Limited to 300

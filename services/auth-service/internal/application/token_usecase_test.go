@@ -55,17 +55,63 @@ func TestRefreshRotatesTokens(t *testing.T) {
 	assert.NoError(t, err, "the newest token keeps working")
 }
 
+// An honest client can present a token twice: two tabs refresh at once, or a
+// phone loses the response. Neither may log the user out, and both get the same
+// new token, so they stay on one chain.
+func TestRefreshRepeatedWithinReuseWindow(t *testing.T) {
+	for _, after := range []time.Duration{0, 10*time.Second - time.Nanosecond} {
+		t.Run(after.String(), func(t *testing.T) {
+			f := newTokenFixture(t)
+			first := f.refreshAfter(t, 0, f.login.RefreshToken)
+			repeat := f.refreshAfter(t, after, f.login.RefreshToken)
+
+			assert.Equal(t, first.RefreshToken, repeat.RefreshToken)
+
+			f.refreshAfter(t, time.Hour, repeat.RefreshToken)
+		})
+	}
+}
+
+// Ten seconds after its first use the token is a copy someone kept, however
+// recently it was repeated.
 func TestRefreshReuseRevokesSession(t *testing.T) {
 	f := newTokenFixture(t)
-	next, err := f.uc.Refresh(t.Context(), f.login.RefreshToken)
-	require.NoError(t, err)
+	next := f.refreshAfter(t, 0, f.login.RefreshToken)
+	f.refreshAfter(t, 6*time.Second, f.login.RefreshToken)
+	f.clock.Advance(4 * time.Second)
 
-	// The first token is presented again: someone kept a copy.
-	_, err = f.uc.Refresh(t.Context(), f.login.RefreshToken)
+	_, err := f.uc.Refresh(t.Context(), f.login.RefreshToken)
 	require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
 
 	_, err = f.uc.Refresh(t.Context(), next.RefreshToken)
-	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "the legitimate newer token dies with the session")
+	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "the newer token dies with the session")
+}
+
+// A thief who gets in within the window shares the victim's next token, so the
+// second of them to use that one ends the session.
+func TestRefreshCopyUsedWithinWindowIsCaughtAtNextRefresh(t *testing.T) {
+	f := newTokenFixture(t)
+	victim := f.refreshAfter(t, 0, f.login.RefreshToken)
+	thief := f.refreshAfter(t, 5*time.Second, f.login.RefreshToken)
+
+	victim = f.refreshAfter(t, 5*time.Minute, victim.RefreshToken)
+	f.clock.Advance(10 * time.Second)
+
+	for _, token := range []string{thief.RefreshToken, victim.RefreshToken} {
+		_, err := f.uc.Refresh(t.Context(), token)
+		require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
+	}
+}
+
+// Without the signing key, an old token must not reveal the one after it.
+func TestRefreshTokenDependsOnSigningKey(t *testing.T) {
+	f := newTokenFixture(t)
+	next := f.refreshAfter(t, 0, f.login.RefreshToken)
+
+	_, f.uc.issuer.privateKey = domaintest.NewKeys(t)
+	otherKey := f.refreshAfter(t, 0, f.login.RefreshToken)
+
+	assert.NotEqual(t, next.RefreshToken, otherKey.RefreshToken)
 }
 
 func TestRefreshRejects(t *testing.T) {
@@ -81,6 +127,18 @@ func TestRefreshRejects(t *testing.T) {
 		}},
 		{"LoggedOut", func(f *tokenFixture) string {
 			require.NoError(t, f.uc.Logout(t.Context(), f.login.RefreshToken))
+
+			return f.login.RefreshToken
+		}},
+		{"RepeatedAfterLogout", func(f *tokenFixture) string {
+			next := f.refreshAfter(t, 0, f.login.RefreshToken)
+			require.NoError(t, f.uc.Logout(t.Context(), next.RefreshToken))
+
+			return f.login.RefreshToken
+		}},
+		{"RepeatedAfterExpiry", func(f *tokenFixture) string {
+			f.refreshAfter(t, 30*day-time.Second, f.login.RefreshToken)
+			f.clock.Advance(time.Second)
 
 			return f.login.RefreshToken
 		}},

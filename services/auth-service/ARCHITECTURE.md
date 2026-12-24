@@ -5,7 +5,7 @@
 auth-service logs users in with their phone number and issues the tokens every other service relies on. A user requests a one-time code (sent by SMS; logged in beta), verifies it, and receives:
 
 - an **access token**: a 5-minute JWT signed with **Ed25519** (`shared/authtoken`). The gateway verifies it with the public key and turns its `sub` into the `X-User-ID` header for upstream services.
-- a **refresh token**: 32 random bytes, valid 30 days (never past 90 days after login), **rotated on every use**. Only its SHA-256 hash is stored.
+- a **refresh token**: 256 bits, random at login and then derived from the one before it, valid 30 days (never past 90 days after login), **rotated on every use**. Only its SHA-256 hash is stored.
 
 Users themselves live in user-service. At login, auth-service calls user-service's internal `POST /api/v1/users` (create-or-get) to turn a verified phone into a user ID. The routes are public, since they are how a client gets a token in the first place; only logging out everywhere needs a logged-in caller.
 
@@ -63,9 +63,13 @@ POST /otp/verify {phone, code}
 
 ## Refresh Rotation and Reuse Detection
 
-Each refresh marks the presented token **used** and issues a new one on the same session, in one transaction that also deletes the session's expired tokens. Used tokens stay until they expire, so reuse can still be detected. A token is only ever exchanged once.
+Each refresh marks the presented token **used** and issues a new one on the same session, in one transaction that also deletes the session's expired tokens. Used tokens stay until they expire, so reuse can still be detected.
 
-If a **used** token is presented again, it was copied: the legitimate client already holds the newer one. We can't tell which party is the thief, so the **whole session is revoked**; both must log in again. Logout revokes the session the same way.
+A used token still works for **10 seconds after its first use** (`reuseWindow`), and each repeat gets the **same new token** again. Honest clients do repeat themselves: two browser tabs refresh at once with the same cookie, or a phone loses the response and tries again. Repeats do not extend the window.
+
+Only hashes are stored, so the new token cannot be looked up. It is derived instead: `HMAC-SHA256(signing key, "refresh-token:" + old token)`. Without the key, an old token reveals nothing about later ones. Because everyone who repeats a token shares the next one, a thief who gets in within the 10 seconds is caught when the second of the two uses that next token, normally about 5 minutes later. The cost is rare: if a slow response puts an already used token back in the browser's cookie, for example during quick page reloads, the user has to log in again.
+
+If a used token is presented **later than that**, it was probably copied: the legitimate client should already hold the newer one. We can't tell which party is the thief, so the **whole session is revoked**; both must log in again. A phone that lost the response and retries after the 10 seconds looks the same, so its user must log in again too. Logout revokes the session the same way.
 
 Access tokens are not revoked by logout. They expire within 5 minutes; that is the cost of the gateway verifying them without a database lookup.
 
@@ -99,7 +103,7 @@ The full request/response contract is in [`shared/api/openapi.yaml`](../../share
 |---|---|---|---|
 | POST | `/api/v1/auth/otp/request` | 202 | 400 bad phone, 429 too many requests |
 | POST | `/api/v1/auth/otp/verify` | 200 `LoginResponse` | 400, 401 invalid code, 429 too many attempts, 503 user-service down |
-| POST | `/api/v1/auth/refresh` | 200 `TokenPairResponse` | 401 invalid / expired / reused |
+| POST | `/api/v1/auth/refresh` | 200 `TokenPairResponse` | 401 invalid / expired / reused after 10 seconds |
 | POST | `/api/v1/auth/logout` | 204 | 401 unknown token |
 | DELETE | `/api/v1/auth/sessions` | 204 | 401 missing `X-User-ID` |
 
@@ -142,8 +146,8 @@ In prod, `cmd/main.go` refuses to start until a real SMS provider adapter exists
 
 | Layer | Tests |
 |---|---|
-| application | In-memory fakes (`domain/domaintest`) and an injected clock: rate limit, wrong/expired/old/used codes, attempt counting, dev code, user-service outage, rotation, reuse revoking the session, the 90-day cap, logging out everywhere |
-| persistence | `postgrestest` against real Postgres (needs `TEST_POSTGRES_DSN`): counting, newest code, consume-once, rotation atomicity, expired-token cleanup, revoke, revoke all |
+| application | In-memory fakes (`domain/domaintest`) and an injected clock: rate limit, wrong/expired/old/used codes, attempt counting, dev code, user-service outage, rotation, the 10-second reuse window, reuse revoking the session, the 90-day cap, logging out everywhere |
+| persistence | `postgrestest` against real Postgres (needs `TEST_POSTGRES_DSN`): counting, newest code, consume-once, repeated and concurrent rotation, expired-token cleanup, revoke, revoke all |
 | users client | `httptest` user-service: 201/200, error statuses, bad bodies, unreachable, timeout |
 | transport/http | `fiber.Test()` on the real use cases over the `domaintest` fakes: the native body token, the web refresh cookie (attributes, rotation, body over cookie), missing tokens, logout clearing the cookie, logging out everywhere |
 | config | Defaults, and panics for dev code in prod, bad key, bad TTLs |
