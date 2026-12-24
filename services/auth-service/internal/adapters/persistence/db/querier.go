@@ -33,9 +33,9 @@ type Querier interface {
 	GetRefreshToken(ctx context.Context, tokenHash []byte) (GetRefreshTokenRow, error)
 	// Counts one wrong guess against a code.
 	IncrementOTPAttempts(ctx context.Context, id int64) error
-	// Marks a refresh token spent. Returns 0 rows if it was already used, which
-	// signals token reuse.
-	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
+	// Records when a refresh token was first used. A repeat changes nothing, so it
+	// cannot extend the time a used token still works.
+	MarkRefreshTokenUsed(ctx context.Context, id int64) error
 	// Ends a session; every refresh token in it stops working.
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	// Ends every session of a user.

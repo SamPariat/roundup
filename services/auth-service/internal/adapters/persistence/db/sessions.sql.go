@@ -91,21 +91,18 @@ func (q *Queries) GetRefreshToken(ctx context.Context, tokenHash []byte) (GetRef
 	return i, err
 }
 
-const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :execrows
+const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :exec
 UPDATE refresh_tokens
 SET used_at = NOW()
 WHERE id = $1
   AND used_at IS NULL
 `
 
-// Marks a refresh token spent. Returns 0 rows if it was already used, which
-// signals token reuse.
-func (q *Queries) MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.Exec(ctx, markRefreshTokenUsed, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// Records when a refresh token was first used. A repeat changes nothing, so it
+// cannot extend the time a used token still works.
+func (q *Queries) MarkRefreshTokenUsed(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, markRefreshTokenUsed, id)
+	return err
 }
 
 const revokeSession = `-- name: RevokeSession :exec

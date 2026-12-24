@@ -32,6 +32,6 @@ var (
 	ErrUserServiceUnavailable = errors.New("user service unavailable")
 
 	// ErrInvalidRefreshToken is returned for a refresh token that is unknown,
-	// expired, already used, or belongs to a revoked session.
+	// expired, reused too late, or belongs to a revoked session.
 	ErrInvalidRefreshToken = errors.New("invalid refresh token")
 )

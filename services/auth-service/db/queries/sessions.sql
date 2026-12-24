@@ -17,9 +17,9 @@ FROM refresh_tokens rt
          JOIN sessions s ON s.id = rt.session_id
 WHERE rt.token_hash = $1;
 
--- name: MarkRefreshTokenUsed :execrows
--- Marks a refresh token spent. Returns 0 rows if it was already used, which
--- signals token reuse.
+-- name: MarkRefreshTokenUsed :exec
+-- Records when a refresh token was first used. A repeat changes nothing, so it
+-- cannot extend the time a used token still works.
 UPDATE refresh_tokens
 SET used_at = NOW()
 WHERE id = $1

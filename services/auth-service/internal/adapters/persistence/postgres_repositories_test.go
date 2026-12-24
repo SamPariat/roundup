@@ -103,28 +103,37 @@ func TestSessionCreateAndFind(t *testing.T) {
 	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
 }
 
-func TestSessionRotateMarksOldUsedOnce(t *testing.T) {
+func TestSessionRotateAgainKeepsFirstUseTime(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
 	sessionID, err := repo.Create(ctx, userID, hash("refresh-1"), time.Now().Add(time.Hour))
 	require.NoError(t, err)
-	first, err := repo.FindRefreshToken(ctx, hash("refresh-1"))
-	require.NoError(t, err)
 
-	require.NoError(t, repo.Rotate(ctx, first.ID, sessionID, hash("refresh-2"), time.Now().Add(time.Hour)))
+	rotate := func(newToken string) *domain.StoredRefreshToken {
+		t.Helper()
 
-	first, err = repo.FindRefreshToken(ctx, hash("refresh-1"))
-	require.NoError(t, err)
-	assert.NotNil(t, first.UsedAt)
+		old, err := repo.FindRefreshToken(ctx, hash("refresh-1"))
+		require.NoError(t, err)
+		require.NoError(t, repo.Rotate(ctx, old.ID, sessionID, hash(newToken), time.Now().Add(time.Hour)))
 
-	second, err := repo.FindRefreshToken(ctx, hash("refresh-2"))
-	require.NoError(t, err)
-	assert.Equal(t, sessionID, second.SessionID, "rotation stays on the same session")
+		old, err = repo.FindRefreshToken(ctx, hash("refresh-1"))
+		require.NoError(t, err)
 
-	err = repo.Rotate(ctx, first.ID, sessionID, hash("refresh-3"), time.Now().Add(time.Hour))
-	require.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "a used token cannot rotate again")
-	_, err = repo.FindRefreshToken(ctx, hash("refresh-3"))
-	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "the failed rotation wrote nothing")
+		return old
+	}
+
+	first := rotate("refresh-2")
+	require.NotNil(t, first.UsedAt)
+
+	repeat := rotate("refresh-3")
+	assert.Equal(t, first.UsedAt, repeat.UsedAt, "a repeat must not extend the reuse window")
+
+	for _, token := range []string{"refresh-2", "refresh-3"} {
+		next, err := repo.FindRefreshToken(ctx, hash(token))
+		require.NoError(t, err)
+		assert.Equal(t, sessionID, next.SessionID, "rotation stays on the same session")
+		assert.Nil(t, next.UsedAt)
+	}
 }
 
 func TestSessionRevoke(t *testing.T) {
@@ -191,7 +200,8 @@ func TestSessionRevokeAll(t *testing.T) {
 	}
 }
 
-func TestSessionConcurrentRotationHasOneWinner(t *testing.T) {
+// Two tabs refreshing at the same instant both read the token as unused.
+func TestSessionConcurrentRotationsAllSucceed(t *testing.T) {
 	const callers = 20
 
 	ctx := t.Context()
@@ -214,17 +224,15 @@ func TestSessionConcurrentRotationHasOneWinner(t *testing.T) {
 
 	close(start)
 
-	wins := 0
-
 	for range callers {
-		if err := <-results; err == nil {
-			wins++
-		} else {
-			require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
-		}
+		require.NoError(t, <-results)
 	}
 
-	assert.Equal(t, 1, wins)
+	for i := range callers {
+		next, err := repo.FindRefreshToken(ctx, hash(fmt.Sprintf("next-%d", i)))
+		require.NoError(t, err)
+		assert.Equal(t, sessionID, next.SessionID)
+	}
 }
 
 // A refresh that already passed its checks can still rotate after a logout
