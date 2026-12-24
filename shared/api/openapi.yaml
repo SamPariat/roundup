@@ -28,7 +28,11 @@ servers:
 
 tags:
   - name: Auth
-    description: Phone OTP login and token refresh. Rate limited to 20 requests per 15 minutes per client IP.
+    description: |
+      Phone OTP login, token refresh and logout. The gateway rate limits the OTP
+      routes to 20 requests per 15 minutes per client, and refresh and logout
+      together to 300. A client is an IPv4 address or an IPv6 /64 network.
+      Logging out everywhere needs a token and has no such limit.
   - name: Users
     description: The signed-in user's profile.
   - name: Device tokens
@@ -146,6 +150,10 @@ paths:
         Returns a new access and refresh token. The old refresh token stops
         working; presenting it again revokes the whole session.
 
+        A session ends 90 days after login, however often it was refreshed. After
+        that this answers 401 and the user logs in again. Limited to 300
+        requests per 15 minutes per client, shared with logout.
+
         The refresh token comes from the body or, when the body has none, from
         the `roundup_refresh` cookie. A web client (`X-Client: web`) gets the
         new one back as the cookie instead of in the body.
@@ -194,6 +202,7 @@ paths:
       summary: Revoke the session
       description: |
         Revokes the session the refresh token belongs to. Logging out twice is not an error.
+        Limited to 300 requests per 15 minutes per client, shared with refresh.
 
         The refresh token comes from the body or the `roundup_refresh` cookie. A
         web client (`X-Client: web`) always gets the cookie cleared, even on a 401.
@@ -219,6 +228,33 @@ paths:
           $ref: '#/components/responses/InvalidRefreshToken'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/sessions:
+    x-service: auth-service
+    delete:
+      tags: [Auth]
+      operationId: logoutAll
+      summary: Log out everywhere
+      description: |
+        Revokes every session of the signed-in user, on all devices. Access
+        tokens already issued keep working until they expire, up to 5 minutes.
+
+        A web client (`X-Client: web`) also gets the `roundup_refresh` cookie
+        cleared.
+      parameters:
+        - $ref: '#/components/parameters/XClient'
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Logged out everywhere. No body.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearRefreshCookie'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1674,7 +1710,7 @@ components:
       bearerFormat: JWT
       description: |
         The `accessToken` from `/auth/otp/verify` or `/auth/refresh`: an
-        EdDSA-signed JWT valid for 15 minutes. The gateway verifies it and
+        EdDSA-signed JWT valid for 5 minutes. The gateway verifies it and
         forwards the user ID to the service as `X-User-ID`.
 
   headers:
@@ -1860,7 +1896,7 @@ components:
             success: false
             error: invalid or expired code
     InvalidRefreshToken:
-      description: The refresh token is unknown, expired or revoked.
+      description: The refresh token is unknown, expired or revoked, or its session is over 90 days old.
       content:
         application/json:
           schema:

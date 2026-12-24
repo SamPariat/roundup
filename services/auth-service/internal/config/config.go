@@ -36,11 +36,15 @@ type Config struct {
 	// JWT_PRIVATE_KEY (see `make jwt-keys`). Required.
 	JWTPrivateKey ed25519.PrivateKey
 
-	// AccessTokenTTL is the access token lifetime. Defaults to 15m.
+	// AccessTokenTTL is the access token lifetime. Defaults to 5m.
 	AccessTokenTTL time.Duration
 
 	// RefreshTokenTTL is the refresh token lifetime. Defaults to 720h (30 days).
 	RefreshTokenTTL time.Duration
+
+	// SessionMaxAge is how long after login a session ends, however often it
+	// was refreshed. Defaults to 2160h (90 days).
+	SessionMaxAge time.Duration
 
 	// OTPDevCode, when set, is accepted as a valid code for any phone.
 	// Only allowed when Env is beta; Load panics if it is set in prod.
@@ -74,8 +78,9 @@ func Load() *Config {
 		PostgresDSN:     env.Require(env.KeyPostgresDSN),
 		UserServiceURL:  env.Require("USER_SERVICE_URL"),
 		JWTPrivateKey:   privateKey,
-		AccessTokenTTL:  env.Duration("ACCESS_TOKEN_TTL", "15m"),
+		AccessTokenTTL:  env.Duration("ACCESS_TOKEN_TTL", "5m"),
 		RefreshTokenTTL: env.Duration("REFRESH_TOKEN_TTL", "720h"),
+		SessionMaxAge:   env.Duration("SESSION_MAX_AGE", "2160h"),
 		OTPDevCode:      env.Get("OTP_DEV_CODE", ""),
 		CookieSecure:    env.Get("AUTH_COOKIE_SECURE", "") != "false",
 		LogLevel:        env.Get(env.KeyLogLevel, env.DefaultLogLevel),

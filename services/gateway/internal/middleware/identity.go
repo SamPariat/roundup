@@ -1,10 +1,9 @@
 // Package middleware holds the gateway's own middleware: identity, the only
 // place where a caller's identity is established for the rest of the system,
-// plus CORS, the auth rate limit and the client-IP config.
+// plus CORS, the auth rate limits and the client-IP config.
 package middleware
 
 import (
-	"crypto/ed25519"
 	"strings"
 
 	"github.com/SamPariat/roundup/shared/authtoken"
@@ -25,16 +24,16 @@ func StripIdentity() fiber.Handler {
 }
 
 // RequireAuth verifies the "Authorization: Bearer <access token>" header with
-// pub and forwards the token's user as X-User-ID. Requests without a valid
+// keys and forwards the token's user as X-User-ID. Requests without a valid
 // token get 401 and never reach an upstream service.
-func RequireAuth(pub ed25519.PublicKey) fiber.Handler {
+func RequireAuth(keys authtoken.KeySet) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		token, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 		if !ok || token == "" {
 			return unauthorized(c, "missing bearer token")
 		}
 
-		claims, err := authtoken.Verify(pub, token)
+		claims, err := authtoken.Verify(keys, token)
 		if err != nil {
 			return unauthorized(c, "invalid or expired access token")
 		}

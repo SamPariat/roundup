@@ -20,15 +20,30 @@ const refreshTokenBytes = 32
 // TokenIssuer mints access tokens (Ed25519 JWTs via shared/authtoken) and
 // opaque refresh tokens. Shared by the login and refresh use cases.
 type TokenIssuer struct {
-	privateKey ed25519.PrivateKey
-	accessTTL  time.Duration
-	refreshTTL time.Duration
-	now        func() time.Time
+	privateKey    ed25519.PrivateKey
+	accessTTL     time.Duration
+	refreshTTL    time.Duration
+	sessionMaxAge time.Duration
+	now           func() time.Time
 }
 
 // NewTokenIssuer constructs a TokenIssuer that signs with privateKey.
-func NewTokenIssuer(privateKey ed25519.PrivateKey, accessTTL, refreshTTL time.Duration) *TokenIssuer {
-	return &TokenIssuer{privateKey: privateKey, accessTTL: accessTTL, refreshTTL: refreshTTL, now: time.Now}
+func NewTokenIssuer(privateKey ed25519.PrivateKey, accessTTL, refreshTTL, sessionMaxAge time.Duration) *TokenIssuer {
+	return &TokenIssuer{privateKey: privateKey, accessTTL: accessTTL, refreshTTL: refreshTTL, sessionMaxAge: sessionMaxAge, now: time.Now}
+}
+
+// refreshExpiresAt is when a refresh token issued now stops working: after
+// refreshTTL, but never later than sessionMaxAge after the session began, so
+// refreshing cannot keep a session alive forever. A result that is not in the
+// future means the session itself is over.
+func (i *TokenIssuer) refreshExpiresAt(sessionCreatedAt time.Time) time.Time {
+	expiresAt := i.now().Add(i.refreshTTL)
+
+	if end := sessionCreatedAt.Add(i.sessionMaxAge); end.Before(expiresAt) {
+		return end
+	}
+
+	return expiresAt
 }
 
 // startSession creates a session for userID and returns its first token pair.
@@ -38,7 +53,7 @@ func (i *TokenIssuer) startSession(ctx context.Context, sessions domain.SessionR
 		return nil, err
 	}
 
-	refreshExpiresAt := i.now().Add(i.refreshTTL)
+	refreshExpiresAt := i.refreshExpiresAt(i.now())
 
 	if _, err := sessions.Create(ctx, userID, hash, refreshExpiresAt); err != nil {
 		return nil, err

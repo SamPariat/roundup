@@ -3,25 +3,34 @@
 package http
 
 import (
-	"crypto/ed25519"
 	"time"
 
 	"github.com/SamPariat/roundup/services/gateway/internal/config"
 	"github.com/SamPariat/roundup/services/gateway/internal/middleware"
 	"github.com/SamPariat/roundup/services/gateway/internal/proxy"
 	"github.com/SamPariat/roundup/shared/api"
+	"github.com/SamPariat/roundup/shared/authtoken"
 	"github.com/SamPariat/roundup/shared/response"
 	"github.com/gofiber/fiber/v3"
 )
 
 // RegisterRoutes mounts the /api/v1 routes. Client-sent identity headers must
 // already be stripped (middleware.StripIdentity, mounted globally).
-func RegisterRoutes(app *fiber.App, upstreams config.Upstreams, pub ed25519.PublicKey, timeout time.Duration) {
-	auth := middleware.RequireAuth(pub)
+func RegisterRoutes(app *fiber.App, upstreams config.Upstreams, keys authtoken.KeySet, timeout time.Duration) {
+	auth := middleware.RequireAuth(keys)
 	v1 := app.Group(api.V1)
 
+	// Logging out everywhere acts on the signed-in user, unlike the other
+	// /auth routes, so it needs a token. Registered before the public routes
+	// so it wins.
+	v1.Delete("/auth/sessions", auth, proxy.To(upstreams.Auth, timeout))
+
 	// Public: login and token refresh are how a client gets a token. Being
-	// unauthenticated, they are rate limited per client IP.
+	// unauthenticated, they are rate limited per client IP; refresh and logout,
+	// which every signed-in client calls, more loosely.
+	session := middleware.SessionRateLimit()
+	v1.All("/auth/refresh", session, proxy.To(upstreams.Auth, timeout))
+	v1.All("/auth/logout", session, proxy.To(upstreams.Auth, timeout))
 	v1.All("/auth/*", middleware.AuthRateLimit(), proxy.To(upstreams.Auth, timeout))
 
 	// Creating users is internal: auth-service calls user-service directly at

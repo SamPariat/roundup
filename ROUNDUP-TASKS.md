@@ -135,11 +135,15 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 - [x] Strip any client-sent `X-User-ID` on every request
 - [x] Read `Authorization: Bearer <token>`, verify with `shared/authtoken` (EdDSA only, iss/aud/exp)
 - [x] Return 401 if the token is missing or invalid
-- [x] Public routes: `/api/v1/auth/*`, `/health`
+- [x] Public routes: `/api/v1/auth/*` (except `DELETE /api/v1/auth/sessions`), `/health`
+- [x] Protect `DELETE /api/v1/auth/sessions` (log out everywhere)
+- [x] Trust several public keys (`JWT_PUBLIC_KEYS`, picked by the token's `kid`), so the signing key can be replaced
 
 ### Rate limiting
 
 - [x] Rate limit `/api/v1/auth/*` by IP: 20 requests per 15 minutes, in memory per gateway instance (protects OTP sending)
+- [x] Separate limit for refresh and logout: 300 per 15 minutes (many mobile users share one IP)
+- [x] Count IPv6 clients by /64 network
 - [ ] Rate limit by user ID for authenticated routes
 - [x] Return `429 Too Many Requests` with `Retry-After` header
 
@@ -149,6 +153,8 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 - [x] Expose `/health` (liveness) and `/ready` (readiness) on every service via `shared/server`
 - [x] Expose `/metrics` endpoint for Prometheus (behind `METRICS_ENABLED`)
 - [x] Request count, latency histogram and upstream error count per route
+- [x] Keep login tokens out of logs: no bodies that fail to parse, redaction ignores key case
+- [ ] Keep push tokens out of logs: the register body, the delete path and the not-found error still show them
 
 ---
 
@@ -164,7 +170,7 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 - [x] Create `internal/config/` — `PORT`, `POSTGRES_DSN`, `USER_SERVICE_URL`, `JWT_PRIVATE_KEY`, TTLs, `OTP_DEV_CODE` via `shared/env`
 - [x] Write `.env.beta.example` and `.env.prod.example`
 - [x] Add to the root `Dockerfile` and the supervisor's services list
-- [x] `make jwt-keys` — Ed25519 keypair (private → auth, public → gateway)
+- [x] `make jwt-keys` — Ed25519 keypair (private → auth, public → gateway); adds a missing gateway key from the existing private key
 
 ### OTP login
 
@@ -177,10 +183,12 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 ### Tokens & sessions
 
 - [x] `0002_create_sessions.sql` — `sessions` (one per login) + `refresh_tokens` (hashed, `used_at`)
-- [x] Issue short-lived access JWT (15 min, `sub` = user ID), Ed25519-signed
+- [x] Issue short-lived access JWT (5 min, `sub` = user ID), Ed25519-signed with a `kid` header
 - [x] Issue refresh token (30 days) — store only its SHA-256 hash
 - [x] Rotate refresh token on every refresh; reuse of a used token revokes the session
 - [x] Revoke session on logout
+- [x] End a session 90 days after login, however often it was refreshed
+- [x] Log out everywhere: revoke all of a user's sessions
 
 ### Controllers (REST)
 
@@ -188,6 +196,7 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 - [x] `POST /api/v1/auth/otp/verify` — verify code, create user via User Service, return tokens
 - [x] `POST /api/v1/auth/refresh` — rotate refresh token, return a new pair
 - [x] `POST /api/v1/auth/logout` — revoke session
+- [x] `DELETE /api/v1/auth/sessions` — revoke all the user's sessions
 
 ### Tests
 

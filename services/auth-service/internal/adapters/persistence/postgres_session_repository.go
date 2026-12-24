@@ -62,16 +62,19 @@ func (r *PostgresSessionRepository) FindRefreshToken(ctx context.Context, tokenH
 	}
 
 	return &domain.StoredRefreshToken{
-		ID:             row.ID,
-		SessionID:      row.SessionID.String(),
-		UserID:         row.UserID.String(),
-		ExpiresAt:      row.ExpiresAt.Time,
-		UsedAt:         timePtr(row.UsedAt),
-		SessionRevoked: row.RevokedAt.Valid,
+		ID:               row.ID,
+		SessionID:        row.SessionID.String(),
+		UserID:           row.UserID.String(),
+		ExpiresAt:        row.ExpiresAt.Time,
+		SessionCreatedAt: row.SessionCreatedAt.Time,
+		UsedAt:           timePtr(row.UsedAt),
+		SessionRevoked:   row.RevokedAt.Valid,
 	}, nil
 }
 
 // Rotate marks oldID used and adds a new token to the session, atomically.
+// The session's expired tokens are deleted in the same transaction, so the
+// table does not grow forever.
 // If oldID was already used (a concurrent refresh won), nothing is written and
 // ErrInvalidRefreshToken is returned.
 func (r *PostgresSessionRepository) Rotate(ctx context.Context, oldID int64, sessionID string, newHash []byte, expiresAt time.Time) error {
@@ -92,6 +95,10 @@ func (r *PostgresSessionRepository) Rotate(ctx context.Context, oldID int64, ses
 			return domainerr.New(domain.ErrInvalidRefreshToken, "token already used")
 		}
 
+		if err := q.DeleteExpiredRefreshTokens(ctx, sid); err != nil {
+			return err
+		}
+
 		return q.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{SessionID: sid, TokenHash: newHash, ExpiresAt: postgres.Timestamptz(expiresAt)})
 	})
 }
@@ -104,4 +111,14 @@ func (r *PostgresSessionRepository) Revoke(ctx context.Context, sessionID string
 	}
 
 	return r.queries.RevokeSession(ctx, sid)
+}
+
+// RevokeAll ends every session of userID. Already-revoked ones are untouched.
+func (r *PostgresSessionRepository) RevokeAll(ctx context.Context, userID string) error {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return fmt.Errorf("revoke sessions: invalid user ID %q: %w", userID, err)
+	}
+
+	return r.queries.RevokeUserSessions(ctx, uid)
 }

@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"testing"
 	"time"
 
@@ -94,6 +95,7 @@ func TestSessionCreateAndFind(t *testing.T) {
 	assert.Equal(t, sessionID, stored.SessionID)
 	assert.Equal(t, userID, stored.UserID)
 	assert.True(t, expires.Equal(stored.ExpiresAt))
+	assert.WithinDuration(t, time.Now(), stored.SessionCreatedAt, time.Minute)
 	assert.Nil(t, stored.UsedAt)
 	assert.False(t, stored.SessionRevoked)
 
@@ -137,4 +139,108 @@ func TestSessionRevoke(t *testing.T) {
 	stored, err := repo.FindRefreshToken(ctx, hash("refresh-1"))
 	require.NoError(t, err)
 	assert.True(t, stored.SessionRevoked)
+}
+
+func TestSessionRotateDeletesOnlyItsExpiredTokens(t *testing.T) {
+	ctx := t.Context()
+	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
+	later, earlier := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+	sessionID, err := repo.Create(ctx, userID, hash("used"), later)
+	require.NoError(t, err)
+	_, err = repo.Create(ctx, userID, hash("other-session-expired"), earlier)
+	require.NoError(t, err)
+
+	rotate := func(from, to string, expiresAt time.Time) {
+		t.Helper()
+
+		stored, err := repo.FindRefreshToken(ctx, hash(from))
+		require.NoError(t, err)
+		require.NoError(t, repo.Rotate(ctx, stored.ID, sessionID, hash(to), expiresAt))
+	}
+
+	rotate("used", "expired", earlier)
+	rotate("expired", "current", later)
+
+	_, err = repo.FindRefreshToken(ctx, hash("expired"))
+	require.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "the expired token is deleted")
+
+	for _, kept := range []string{"used", "current", "other-session-expired"} {
+		_, err = repo.FindRefreshToken(ctx, hash(kept))
+		require.NoError(t, err, kept)
+	}
+}
+
+func TestSessionRevokeAll(t *testing.T) {
+	const otherUserID = "0f0c4a52-4a57-4c0e-9d0f-2f1f6a1c9b11"
+
+	ctx := t.Context()
+	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
+
+	for token, owner := range map[string]string{"first": userID, "second": userID, "other": otherUserID} {
+		_, err := repo.Create(ctx, owner, hash(token), time.Now().Add(time.Hour))
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, repo.RevokeAll(ctx, userID))
+	require.NoError(t, repo.RevokeAll(ctx, userID), "revoking twice is a no-op")
+
+	for token, revoked := range map[string]bool{"first": true, "second": true, "other": false} {
+		stored, err := repo.FindRefreshToken(ctx, hash(token))
+		require.NoError(t, err)
+		assert.Equal(t, revoked, stored.SessionRevoked, token)
+	}
+}
+
+func TestSessionConcurrentRotationHasOneWinner(t *testing.T) {
+	const callers = 20
+
+	ctx := t.Context()
+	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
+	sessionID, err := repo.Create(ctx, userID, hash("first"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	first, err := repo.FindRefreshToken(ctx, hash("first"))
+	require.NoError(t, err)
+
+	start := make(chan struct{})
+	results := make(chan error, callers)
+
+	for i := range callers {
+		go func() {
+			<-start
+
+			results <- repo.Rotate(ctx, first.ID, sessionID, hash(fmt.Sprintf("next-%d", i)), time.Now().Add(time.Hour))
+		}()
+	}
+
+	close(start)
+
+	wins := 0
+
+	for range callers {
+		if err := <-results; err == nil {
+			wins++
+		} else {
+			require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
+		}
+	}
+
+	assert.Equal(t, 1, wins)
+}
+
+// A refresh that already passed its checks can still rotate after a logout
+// everywhere; the token it writes must belong to the ended session.
+func TestSessionRotationAfterRevokeAllStaysRevoked(t *testing.T) {
+	ctx := t.Context()
+	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
+	sessionID, err := repo.Create(ctx, userID, hash("first"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	first, err := repo.FindRefreshToken(ctx, hash("first"))
+	require.NoError(t, err)
+
+	require.NoError(t, repo.RevokeAll(ctx, userID))
+	require.NoError(t, repo.Rotate(ctx, first.ID, sessionID, hash("next"), time.Now().Add(time.Hour)))
+
+	next, err := repo.FindRefreshToken(ctx, hash("next"))
+	require.NoError(t, err)
+	assert.True(t, next.SessionRevoked)
 }

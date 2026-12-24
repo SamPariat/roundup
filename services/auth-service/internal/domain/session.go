@@ -17,6 +17,9 @@ type StoredRefreshToken struct {
 	// ExpiresAt is when the token stops being accepted.
 	ExpiresAt time.Time
 
+	// SessionCreatedAt is when the session began, at login.
+	SessionCreatedAt time.Time
+
 	// UsedAt is set once the token has been exchanged; nil while unused.
 	UsedAt *time.Time
 

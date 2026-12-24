@@ -1,7 +1,10 @@
 package http
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SamPariat/roundup/services/auth-service/internal/application"
+	"github.com/SamPariat/roundup/services/auth-service/internal/domain"
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain/domaintest"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
@@ -16,16 +20,18 @@ import (
 )
 
 type call struct {
+	method     string // POST when empty
 	path, body string
 	web        bool
 	cookie     string
+	userID     string // X-User-ID, set by the gateway
 }
 
 func send(t *testing.T, h *AuthHandler, in call) *http.Response {
 	t.Helper()
 
 	app := newApp(h)
-	req := httptest.NewRequest(http.MethodPost, in.path, strings.NewReader(in.body))
+	req := httptest.NewRequest(cmp.Or(in.method, http.MethodPost), in.path, strings.NewReader(in.body))
 
 	if in.body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -37,6 +43,10 @@ func send(t *testing.T, h *AuthHandler, in call) *http.Response {
 
 	if in.cookie != "" {
 		req.Header.Set("Cookie", "roundup_refresh="+in.cookie)
+	}
+
+	if in.userID != "" {
+		req.Header.Set("X-User-ID", in.userID)
 	}
 
 	resp, err := app.Test(req)
@@ -87,8 +97,8 @@ func newTestHandler(t *testing.T, secure bool) (*AuthHandler, *application.OTPUs
 
 	_, priv := domaintest.NewKeys(t)
 	sender := domaintest.NewOTPSender()
-	sessions := domaintest.NewSessionRepo()
-	issuer := application.NewTokenIssuer(priv, 15*time.Minute, 720*time.Hour)
+	sessions := domaintest.NewSessionRepo(&domaintest.Clock{T: time.Now()})
+	issuer := application.NewTokenIssuer(priv, 5*time.Minute, 720*time.Hour, 2160*time.Hour)
 	otp := application.NewOTPUseCase(
 		&domaintest.OTPRepo{Clock: domaintest.NewClock()},
 		sender,
@@ -105,6 +115,7 @@ const (
 	verifyPath  = "/api/v1/auth/otp/verify"
 	refreshPath = "/api/v1/auth/refresh"
 	logoutPath  = "/api/v1/auth/logout"
+	sessionPath = "/api/v1/auth/sessions"
 )
 
 // verifyBody requests a code for domaintest.Phone and returns the verify body
@@ -293,6 +304,47 @@ func TestLogoutNativeUsesBodyAndSetsNoCookie(t *testing.T) {
 	assertLoggedOut(t, h, token)
 }
 
+func logoutAll(web bool, userID string) call {
+	return call{method: http.MethodDelete, path: sessionPath, web: web, userID: userID}
+}
+
+func TestLogoutAllEndsEverySession(t *testing.T) {
+	h, otp, sender := newTestHandler(t, true)
+	first := login(t, h, otp, sender)
+	second := login(t, h, otp, sender)
+
+	resp := send(t, h, logoutAll(false, domaintest.UserID))
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Nil(t, refreshCookieOf(t, resp))
+	assertLoggedOut(t, h, first)
+	assertLoggedOut(t, h, second)
+
+	resp = send(t, h, logoutAll(false, domaintest.UserID))
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode, "logging out twice is not an error")
+}
+
+func TestLogoutAllWebClearsCookie(t *testing.T) {
+	h, _, _ := newTestHandler(t, true)
+
+	resp := send(t, h, logoutAll(true, domaintest.UserID))
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assertCookieCleared(t, resp)
+}
+
+func TestLogoutAllWithoutUserIDIsUnauthorized(t *testing.T) {
+	h, otp, sender := newTestHandler(t, true)
+	token := login(t, h, otp, sender)
+
+	resp := send(t, h, logoutAll(false, ""))
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	resp = send(t, h, call{path: refreshPath, body: refreshBody(token)})
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "nothing was revoked")
+}
+
 // assertLoggedOut checks the session is over: its refresh token no longer works.
 func assertLoggedOut(t *testing.T, h *AuthHandler, token string) {
 	t.Helper()
@@ -311,4 +363,65 @@ func assertCookieCleared(t *testing.T, resp *http.Response) {
 	assert.Equal(t, "/api/v1/auth", cookie.Path)
 	assert.Negative(t, cookie.MaxAge, "Max-Age=0 on the wire")
 	assert.True(t, cookie.HttpOnly)
+}
+
+// brokenRevokeRepo is a session repository whose RevokeAll fails while down.
+type brokenRevokeRepo struct {
+	domain.SessionRepository
+	down bool
+}
+
+func (r *brokenRevokeRepo) RevokeAll(ctx context.Context, userID string) error {
+	if r.down {
+		return errors.New("database is down")
+	}
+
+	return r.SessionRepository.RevokeAll(ctx, userID)
+}
+
+func TestLogoutAllFailureKeepsTheCookieAndCanBeRetried(t *testing.T) {
+	_, priv := domaintest.NewKeys(t)
+	repo := &brokenRevokeRepo{SessionRepository: domaintest.NewSessionRepo(&domaintest.Clock{T: time.Now()}), down: true}
+	issuer := application.NewTokenIssuer(priv, 5*time.Minute, 720*time.Hour, 2160*time.Hour)
+	h := NewAuthHandler(nil, application.NewTokenUseCase(repo, issuer), true)
+
+	resp := send(t, h, logoutAll(true, domaintest.UserID))
+
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Nil(t, refreshCookieOf(t, resp), "clearing it would look like success")
+
+	repo.down = false
+	resp = send(t, h, logoutAll(true, domaintest.UserID))
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assertCookieCleared(t, resp)
+}
+
+// No body a client can send may turn into a 5xx.
+func TestAuthRoutesRejectBadBodies(t *testing.T) {
+	bodies := map[string]string{
+		"Empty":       "",
+		"Null":        "null",
+		"Array":       "[]",
+		"Number":      "1",
+		"WrongTypes":  `{"phone":1,"code":2,"refreshToken":3}`,
+		"Objects":     `{"phone":{},"code":[],"refreshToken":{"a":1}}`,
+		"Truncated":   `{"refreshToken":"abc`,
+		"Trailing":    `{}x`,
+		"Deep":        strings.Repeat("[", 100000) + strings.Repeat("]", 100000),
+		"InvalidUTF8": "{\"phone\":\"\xff\",\"code\":\"\xc0\xaf\",\"refreshToken\":\"\xff\"}",
+	}
+
+	for _, path := range []string{"/api/v1/auth/otp/request", verifyPath, refreshPath, logoutPath} {
+		for name, body := range bodies {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				h, _, _ := newTestHandler(t, true)
+
+				resp := send(t, h, call{path: path, body: body})
+
+				assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest)
+				assert.Less(t, resp.StatusCode, http.StatusInternalServerError)
+			})
+		}
+	}
 }

@@ -79,18 +79,33 @@ services-logs:
 
 # Generates an Ed25519 keypair for access tokens: the private key goes to
 # auth-service (signs), the public key to the gateway (verifies). Run after
-# `make setup`. Keeps an existing key; delete JWT_PRIVATE_KEY to regenerate both.
+# `make setup`. Keeps an existing private key, and writes its public key to the
+# gateway if that has none; delete JWT_PRIVATE_KEY to regenerate both. Stops at
+# a key it can't read (it must be on one line, in quotes) rather than replace it.
+# The private key is saved last, so a run that fails halfway is redone in full.
 jwt-keys:
-	@if grep -q '^JWT_PRIVATE_KEY=".\{1,\}"' $(AUTH_DIR)/.env.beta 2>/dev/null; then \
-		echo "keep    JWT keys (delete JWT_PRIVATE_KEY in $(AUTH_DIR)/.env.beta to regenerate)"; \
-	else \
-		key=$$(openssl genpkey -algorithm ed25519) && \
-		pub=$$(printf '%s\n' "$$key" | openssl pkey -pubout) && \
-		{ grep -v '^JWT_PRIVATE_KEY=' $(AUTH_DIR)/.env.beta 2>/dev/null; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $(AUTH_DIR)/.env.beta.tmp && \
-		mv $(AUTH_DIR)/.env.beta.tmp $(AUTH_DIR)/.env.beta && \
-		{ grep -v '^JWT_PUBLIC_KEY=' $(GATEWAY_DIR)/.env.beta 2>/dev/null; printf 'JWT_PUBLIC_KEY="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $(GATEWAY_DIR)/.env.beta.tmp && \
-		mv $(GATEWAY_DIR)/.env.beta.tmp $(GATEWAY_DIR)/.env.beta && \
-		echo "created JWT keypair: private → $(AUTH_DIR)/.env.beta, public → $(GATEWAY_DIR)/.env.beta"; \
+	@set -e; umask 077; auth=$(AUTH_DIR)/.env.beta; gateway=$(GATEWAY_DIR)/.env.beta; \
+	for file in $$auth $$gateway; do \
+		if grep '^JWT_[A-Z]*_KEYS\{0,1\}=.' $$file 2>/dev/null | grep -qv '^[A-Z_]*=".*"$$'; then \
+			echo "error   $$file: a JWT_ key is not on one line in quotes; fix or delete it" >&2; \
+			exit 1; \
+		fi; \
+	done; \
+	key=$$(sed -n 's/^JWT_PRIVATE_KEY="\(.*\)"$$/\1/p' $$auth 2>/dev/null | awk '{gsub(/\\n/, "\n")} 1'); \
+	if [ -n "$$key" ] && grep -q '^JWT_PUBLIC_KEYS=".\{1,\}"' $$gateway 2>/dev/null; then \
+		echo "keep    JWT keys (delete JWT_PRIVATE_KEY in $$auth to regenerate)"; \
+		exit 0; \
+	fi; \
+	new=; \
+	if [ -z "$$key" ]; then new=1; key=$$(openssl genpkey -algorithm ed25519); fi; \
+	pub=$$(printf '%s\n' "$$key" | openssl pkey -pubout); \
+	rest=$$(grep -v '^JWT_PUBLIC_KEYS\{0,1\}=' $$gateway 2>/dev/null || true); \
+	{ [ -z "$$rest" ] || printf '%s\n' "$$rest"; printf 'JWT_PUBLIC_KEYS="%s"\n' "$$(printf '%s' "$$pub" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$gateway || exit 1; \
+	echo "wrote   JWT public key → $$gateway"; \
+	if [ -n "$$new" ]; then \
+		rest=$$(grep -v '^JWT_PRIVATE_KEY=' $$auth 2>/dev/null || true); \
+		{ [ -z "$$rest" ] || printf '%s\n' "$$rest"; printf 'JWT_PRIVATE_KEY="%s"\n' "$$(printf '%s' "$$key" | awk 'BEGIN{ORS="\\n"} {print}')"; } > $$auth || exit 1; \
+		echo "created JWT private key → $$auth"; \
 	fi
 
 auth-migrate-up:

@@ -29,7 +29,7 @@ func main() {
 	// its own readiness.
 	server.Health(app, log, nil)
 
-	transporthttp.RegisterRoutes(app, cfg.Upstreams, cfg.JWTPublicKey, cfg.UpstreamTimeout)
+	transporthttp.RegisterRoutes(app, cfg.Upstreams, cfg.JWTPublicKeys, cfg.UpstreamTimeout)
 
 	if cfg.DocsEnabled {
 		transporthttp.RegisterDocs(app)

@@ -142,27 +142,30 @@ func (f *UserDirectory) EnsureUser(context.Context, string) (string, bool, error
 
 // --- SessionRepository ---
 
-// SessionRepo is an in-memory domain.SessionRepository.
+// SessionRepo is an in-memory domain.SessionRepository. Its clock stamps when
+// each session began.
 type SessionRepo struct {
+	clock   *Clock
 	tokens  map[string]*domain.StoredRefreshToken // keyed by string(hash)
 	revoked map[string]bool
 	nextID  int64
 }
 
 // NewSessionRepo returns a repository with no sessions.
-func NewSessionRepo() *SessionRepo {
-	return &SessionRepo{tokens: map[string]*domain.StoredRefreshToken{}, revoked: map[string]bool{}}
+func NewSessionRepo(clock *Clock) *SessionRepo {
+	return &SessionRepo{clock: clock, tokens: map[string]*domain.StoredRefreshToken{}, revoked: map[string]bool{}}
 }
 
-func (f *SessionRepo) add(sessionID, userID string, hash []byte, expiresAt time.Time) {
+func (f *SessionRepo) add(token domain.StoredRefreshToken, hash []byte) {
 	f.nextID++
-	f.tokens[string(hash)] = &domain.StoredRefreshToken{ID: f.nextID, SessionID: sessionID, UserID: userID, ExpiresAt: expiresAt}
+	token.ID = f.nextID
+	f.tokens[string(hash)] = &token
 }
 
 // Create starts a session with its first refresh token.
 func (f *SessionRepo) Create(_ context.Context, userID string, hash []byte, expiresAt time.Time) (string, error) {
 	sessionID := fmt.Sprintf("session-%d", len(f.revoked)+len(f.tokens)+1)
-	f.add(sessionID, userID, hash, expiresAt)
+	f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: userID, ExpiresAt: expiresAt, SessionCreatedAt: f.clock.Now()}, hash)
 
 	return sessionID, nil
 }
@@ -188,9 +191,9 @@ func (f *SessionRepo) Rotate(_ context.Context, oldID int64, sessionID string, n
 				return domain.ErrInvalidRefreshToken
 			}
 
-			now := time.Now()
+			now := f.clock.Now()
 			t.UsedAt = &now
-			f.add(sessionID, t.UserID, newHash, expiresAt)
+			f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: t.UserID, ExpiresAt: expiresAt, SessionCreatedAt: t.SessionCreatedAt}, newHash)
 
 			return nil
 		}
@@ -202,6 +205,17 @@ func (f *SessionRepo) Rotate(_ context.Context, oldID int64, sessionID string, n
 // Revoke ends the session.
 func (f *SessionRepo) Revoke(_ context.Context, sessionID string) error {
 	f.revoked[sessionID] = true
+
+	return nil
+}
+
+// RevokeAll ends every session of userID.
+func (f *SessionRepo) RevokeAll(_ context.Context, userID string) error {
+	for _, t := range f.tokens {
+		if t.UserID == userID {
+			f.revoked[t.SessionID] = true
+		}
+	}
 
 	return nil
 }

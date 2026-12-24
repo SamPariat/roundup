@@ -4,10 +4,10 @@
 
 auth-service logs users in with their phone number and issues the tokens every other service relies on. A user requests a one-time code (sent by SMS; logged in beta), verifies it, and receives:
 
-- an **access token**: a 15-minute JWT signed with **Ed25519** (`shared/authtoken`). The gateway verifies it with the public key and turns its `sub` into the `X-User-ID` header for upstream services.
-- a **refresh token**: 32 random bytes, valid 30 days, **rotated on every use**. Only its SHA-256 hash is stored.
+- an **access token**: a 5-minute JWT signed with **Ed25519** (`shared/authtoken`). The gateway verifies it with the public key and turns its `sub` into the `X-User-ID` header for upstream services.
+- a **refresh token**: 32 random bytes, valid 30 days (never past 90 days after login), **rotated on every use**. Only its SHA-256 hash is stored.
 
-Users themselves live in user-service. At login, auth-service calls user-service's internal `POST /api/v1/users` (create-or-get) to turn a verified phone into a user ID. All routes are public; they are how a client gets a token in the first place.
+Users themselves live in user-service. At login, auth-service calls user-service's internal `POST /api/v1/users` (create-or-get) to turn a verified phone into a user ID. The routes are public, since they are how a client gets a token in the first place; only logging out everywhere needs a logged-in caller.
 
 ---
 
@@ -16,12 +16,13 @@ Users themselves live in user-service. At login, auth-service calls user-service
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │  TRANSPORT   internal/transport/http/                            │
-│  AuthHandler: otp/request, otp/verify, refresh, logout           │
+│  AuthHandler: otp/request, otp/verify, refresh, logout, sessions │
 └──────────────────────────┬───────────────────────────────────────┘
                            ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │  APPLICATION internal/application/                               │
-│  OTPUseCase (Request, Verify) · TokenUseCase (Refresh, Logout)   │
+│  OTPUseCase (Request, Verify) · TokenUseCase (Refresh, Logout,   │
+│  LogoutAll)                                                      │
 │  TokenIssuer (access JWTs + refresh tokens)                      │
 └──────────────────────────┬───────────────────────────────────────┘
                            ▼
@@ -62,11 +63,31 @@ POST /otp/verify {phone, code}
 
 ## Refresh Rotation and Reuse Detection
 
-Each refresh marks the presented token **used** and issues a new one on the same session, in one transaction. A token is only ever exchanged once.
+Each refresh marks the presented token **used** and issues a new one on the same session, in one transaction that also deletes the session's expired tokens. Used tokens stay until they expire, so reuse can still be detected. A token is only ever exchanged once.
 
 If a **used** token is presented again, it was copied: the legitimate client already holds the newer one. We can't tell which party is the thief, so the **whole session is revoked**; both must log in again. Logout revokes the session the same way.
 
-Access tokens are not revoked by logout. They expire within 15 minutes; that is the cost of the gateway verifying them without a database lookup.
+Access tokens are not revoked by logout. They expire within 5 minutes; that is the cost of the gateway verifying them without a database lookup.
+
+`DELETE /api/v1/auth/sessions` logs out everywhere: it revokes every session of the caller, named by the `X-User-ID` header the gateway sets. It is idempotent.
+
+---
+
+## Session Lifetime
+
+A refresh token expires at the earlier of now + `REFRESH_TOKEN_TTL` and login + `SESSION_MAX_AGE`, so a session ends after 90 days however often it was refreshed. Refresh also checks the session's age itself, which covers tokens issued with a later expiry.
+
+---
+
+## Rotating the signing key
+
+Every access token carries a `kid` header, a hash of the public key that verifies it. The gateway's `JWT_PUBLIC_KEYS` holds one or more PEM public keys, one after another. To rotate:
+
+1. Add the new public key to `JWT_PUBLIC_KEYS` and deploy.
+2. Switch `JWT_PRIVATE_KEY` to the new private key and deploy.
+3. After the access token lifetime has passed, remove the old public key.
+
+If a private key leaks, skip straight to replacing both. Everyone's app gets a new access token through its refresh token.
 
 ---
 
@@ -80,6 +101,7 @@ The full request/response contract is in [`shared/api/openapi.yaml`](../../share
 | POST | `/api/v1/auth/otp/verify` | 200 `LoginResponse` | 400, 401 invalid code, 429 too many attempts, 503 user-service down |
 | POST | `/api/v1/auth/refresh` | 200 `TokenPairResponse` | 401 invalid / expired / reused |
 | POST | `/api/v1/auth/logout` | 204 | 401 unknown token |
+| DELETE | `/api/v1/auth/sessions` | 204 | 401 missing `X-User-ID` |
 
 ## Error Mapping
 
@@ -110,7 +132,8 @@ The full request/response contract is in [`shared/api/openapi.yaml`](../../share
 | `POSTGRES_DSN` | — | Required |
 | `USER_SERVICE_URL` | — | Required; called directly, not via the gateway |
 | `JWT_PRIVATE_KEY` | — | Required; Ed25519 PEM from `make jwt-keys` |
-| `ACCESS_TOKEN_TTL` / `REFRESH_TOKEN_TTL` | 15m / 720h | Go durations |
+| `ACCESS_TOKEN_TTL` / `REFRESH_TOKEN_TTL` | 5m / 720h | Go durations |
+| `SESSION_MAX_AGE` | 2160h | Go duration; a session ends this long after login |
 | `OTP_DEV_CODE` | — | Beta only; startup panics if set in prod |
 
 In prod, `cmd/main.go` refuses to start until a real SMS provider adapter exists; the console sender is beta-only.
@@ -119,8 +142,8 @@ In prod, `cmd/main.go` refuses to start until a real SMS provider adapter exists
 
 | Layer | Tests |
 |---|---|
-| application | In-memory fakes (`domain/domaintest`) and an injected clock: rate limit, wrong/expired/old/used codes, attempt counting, dev code, user-service outage, rotation, reuse revoking the session |
-| persistence | `postgrestest` against real Postgres (needs `TEST_POSTGRES_DSN`): counting, newest code, consume-once, rotation atomicity, revoke |
+| application | In-memory fakes (`domain/domaintest`) and an injected clock: rate limit, wrong/expired/old/used codes, attempt counting, dev code, user-service outage, rotation, reuse revoking the session, the 90-day cap, logging out everywhere |
+| persistence | `postgrestest` against real Postgres (needs `TEST_POSTGRES_DSN`): counting, newest code, consume-once, rotation atomicity, expired-token cleanup, revoke, revoke all |
 | users client | `httptest` user-service: 201/200, error statuses, bad bodies, unreachable, timeout |
-| transport/http | `fiber.Test()` on the real use cases over the `domaintest` fakes: the native body token, the web refresh cookie (attributes, rotation, body over cookie), missing tokens, logout clearing the cookie |
+| transport/http | `fiber.Test()` on the real use cases over the `domaintest` fakes: the native body token, the web refresh cookie (attributes, rotation, body over cookie), missing tokens, logout clearing the cookie, logging out everywhere |
 | config | Defaults, and panics for dev code in prod, bad key, bad TTLs |

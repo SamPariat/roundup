@@ -211,7 +211,7 @@ All public HTTP routes are versioned under `/api/v1`.
 | Notification | User          | device tokens for a list of users             | Before sending push               | Planned |
 | Any service  | Feature Flag  | `POST /internal/v1/flags/evaluate`            | Feature-gated code paths          | Planned |
 
-The gateway verifies access tokens itself with auth-service's public key; it never calls auth-service per request.
+The gateway verifies access tokens itself with auth-service's public keys; it never calls auth-service per request.
 
 ---
 

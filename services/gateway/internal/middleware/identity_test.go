@@ -19,10 +19,10 @@ import (
 const userID = "7dc92d84-1950-43d6-b676-debacf84d830"
 
 // echoApp returns an app whose only route replies with the X-User-ID it received.
-func echoApp(pub ed25519.PublicKey) *fiber.App {
+func echoApp(keys authtoken.KeySet) *fiber.App {
 	app := fiber.New()
 	app.Use(StripIdentity())
-	app.Get("/private", RequireAuth(pub), func(c fiber.Ctx) error {
+	app.Get("/private", RequireAuth(keys), func(c fiber.Ctx) error {
 		return c.SendString(c.Get(sharedmw.UserIDHeader))
 	})
 	app.Get("/public", func(c fiber.Ctx) error {
@@ -77,7 +77,7 @@ func TestRequireAuth(t *testing.T) {
 		{name: "EmptyBearer", headers: map[string]string{"Authorization": "Bearer "}, wantCode: 401},
 	}
 
-	app := echoApp(pub)
+	app := echoApp(authtoken.NewKeySet(pub))
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestStripIdentityOnPublicRoutes(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	code, body := call(t, echoApp(pub), "/public", map[string]string{sharedmw.UserIDHeader: userID})
+	code, body := call(t, echoApp(authtoken.NewKeySet(pub)), "/public", map[string]string{sharedmw.UserIDHeader: userID})
 
 	assert.Equal(t, 200, code)
 	assert.Empty(t, body, "a client-sent X-User-ID must never pass through")

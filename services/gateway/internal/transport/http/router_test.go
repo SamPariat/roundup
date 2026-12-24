@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -91,7 +92,7 @@ func newFixtureWithOrigins(t *testing.T, origins []string) *fixture {
 	f := &fixture{auth: newUpstream(t, "auth"), user: newUpstream(t, "user"), event: newUpstream(t, "event"), venue: newUpstream(t, "venue"), token: token}
 	f.app = fiber.New()
 	f.app.Use(sharedmw.GenerateRequestID(), middleware.StripIdentity(), middleware.CORS(origins))
-	RegisterRoutes(f.app, config.Upstreams{Auth: f.auth.srv.URL, User: f.user.srv.URL, Event: f.event.srv.URL, Venue: f.venue.srv.URL}, pub, 2*time.Second)
+	RegisterRoutes(f.app, config.Upstreams{Auth: f.auth.srv.URL, User: f.user.srv.URL, Event: f.event.srv.URL, Venue: f.venue.srv.URL}, authtoken.NewKeySet(pub), 2*time.Second)
 
 	return f
 }
@@ -120,6 +121,10 @@ func TestRoutesToUpstreams(t *testing.T) {
 		wantUserID               string
 	}{
 		{"AuthIsPublic", http.MethodPost, "/api/v1/auth/otp/request", `{"phone":"+919876543210"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"OTPVerifyIsPublic", http.MethodPost, "/api/v1/auth/otp/verify", `{"code":"123456"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"RefreshIsPublic", http.MethodPost, "/api/v1/auth/refresh", "", false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"LogoutIsPublic", http.MethodPost, "/api/v1/auth/logout", "", false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"LogoutEverywhere", http.MethodDelete, "/api/v1/auth/sessions", "", true, func(f *fixture) *upstream { return f.auth }, userID},
 		{"UsersMe", http.MethodGet, "/api/v1/users/me", "", true, func(f *fixture) *upstream { return f.user }, userID},
 		{"DeviceTokens", http.MethodDelete, "/api/v1/users/me/device-tokens/abc", "", true, func(f *fixture) *upstream { return f.user }, userID},
 		{"VenueSearchKeepsQuery", http.MethodGet, "/api/v1/venues/?lat=12.97&lng=77.59&radius=2000", "", true, func(f *fixture) *upstream { return f.venue }, userID},
@@ -176,6 +181,35 @@ func TestCreateUserIsBlocked(t *testing.T) {
 	}
 
 	assert.Empty(t, f.user.got, "user-service must never see an external create")
+}
+
+// A path that is matched as one thing and sent as another could pass as a
+// public or ordinary route and arrive at an internal one.
+func TestPathsThatWouldChangeOnTheWayAreRefused(t *testing.T) {
+	tests := []struct {
+		name, method, path string
+		withToken          bool
+	}{
+		{"InternalCreateUserThroughSquads", http.MethodPost, "/api/v1/squads/..%2fusers", true},
+		{"InternalJobThroughEvents", http.MethodPost, "/api/v1/events/..%2f..%2f..%2finternal/v1/events/close-due", true},
+		{"InternalRouteThroughPublicAuth", http.MethodPost, "/api/v1/auth/..%2f..%2f..%2finternal/v1/x", false},
+		{"UppercaseHex", http.MethodPost, "/api/v1/squads/%2E%2E%2Fusers", true},
+		{"EncodedSlashAlone", http.MethodGet, "/api/v1/squads/a%2Fmembers", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+
+			resp := f.do(t, tt.method, tt.path, "", tt.withToken)
+
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+
+			for _, u := range []*upstream{f.auth, f.user, f.event, f.venue} {
+				assert.Empty(t, u.got, "%s must not see it", u.name)
+			}
+		})
+	}
 }
 
 func TestUpstreamDownIsBadGateway(t *testing.T) {
@@ -328,4 +362,194 @@ func TestRefusedProxyRequestCarriesOneSetOfCORSHeaders(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "a bad path is not an upstream failure")
 	assert.Equal(t, []string{webOrigin}, resp.Header.Values("Access-Control-Allow-Origin"))
 	assert.Equal(t, []string{"Origin"}, resp.Header.Values("Vary"))
+}
+
+func TestLogoutEverywhereNeedsAToken(t *testing.T) {
+	f := newFixture(t)
+
+	for _, path := range []string{"/api/v1/auth/sessions", "/api/v1/auth/sessions/", "/api/v1/AUTH/sessions/", "/API/V1/AUTH/SESSIONS"} {
+		resp := f.do(t, http.MethodDelete, path, "", false)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, path)
+	}
+
+	assert.Empty(t, f.auth.got)
+}
+
+// Whatever route a variant of the path falls to, the upstream only ever sees
+// an X-User-ID that RequireAuth set.
+func TestLogoutEverywhereVariantsNeverForwardAClientUserID(t *testing.T) {
+	const spoofed = "00000000-0000-0000-0000-000000000000"
+
+	paths := []string{
+		"/api/v1/auth/sessions",
+		"/api/v1/auth/sessions/",
+		"/api/v1/AUTH/sessions/",
+		"/api/v1/auth/%73essions",
+		"/api/v1/auth/x/../sessions",
+	}
+	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+
+	for _, path := range paths {
+		f := newFixture(t) // a fresh rate limit, so every path gets through
+
+		for _, method := range methods {
+			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set(sharedmw.UserIDHeader, spoofed)
+
+			_, err := f.app.Test(req)
+			require.NoError(t, err)
+		}
+
+		require.NotEmpty(t, f.auth.got, path)
+
+		for _, got := range f.auth.got {
+			assert.Empty(t, got.UserID, "%s %s", got.Method, got.URI)
+		}
+	}
+}
+
+func TestLogoutEverywhereReplacesAClientUserID(t *testing.T) {
+	f := newFixture(t)
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/AUTH/sessions/", nil)
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set(sharedmw.UserIDHeader, "00000000-0000-0000-0000-000000000000")
+
+	resp, err := f.app.Test(req)
+	require.NoError(t, err)
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, userID, f.auth.last(t).UserID)
+}
+
+func TestLoginAndSessionLimitsAreSeparate(t *testing.T) {
+	for name, tt := range map[string]struct {
+		spend string
+		max   int
+		free  []string
+	}{
+		"Login":   {"/api/v1/auth/otp/request", 20, []string{"/api/v1/auth/refresh", "/api/v1/auth/logout"}},
+		"Refresh": {"/api/v1/auth/refresh", 300, []string{"/api/v1/auth/otp/request"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+
+			for range tt.max {
+				require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, tt.spend, "", false).StatusCode)
+			}
+
+			assert.Equal(t, http.StatusTooManyRequests, f.do(t, http.MethodPost, tt.spend, "", false).StatusCode)
+
+			for _, path := range tt.free {
+				assert.Equal(t, http.StatusOK, f.do(t, http.MethodPost, path, "", false).StatusCode, path)
+			}
+		})
+	}
+}
+
+func TestRefreshAndLogoutShareALimit(t *testing.T) {
+	f := newFixture(t)
+
+	for range 300 {
+		require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/refresh", "", false).StatusCode)
+	}
+
+	assert.Equal(t, http.StatusTooManyRequests, f.do(t, http.MethodPost, "/api/v1/auth/logout", "", false).StatusCode)
+}
+
+func TestCORSPreflightAllowsLogoutEverywhere(t *testing.T) {
+	f := newFixtureWithOrigins(t, []string{webOrigin})
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/sessions", nil)
+	req.Header.Set("Origin", webOrigin)
+	req.Header.Set("Access-Control-Request-Method", http.MethodDelete)
+	req.Header.Set("Access-Control-Request-Headers", "authorization")
+
+	resp, err := f.app.Test(req)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Contains(t, resp.Header.Get("Access-Control-Allow-Methods"), http.MethodDelete)
+	assert.Empty(t, f.auth.got)
+}
+
+// Path parameters may need percent-encoding: user-service tells clients to
+// encode push tokens, which hold ':' or brackets.
+func TestEncodedPathParametersAreForwarded(t *testing.T) {
+	const tokens = "/api/v1/users/me/device-tokens/"
+
+	for name, token := range map[string]string{
+		"FCM":           "fcm:APA91b-abc",
+		"Expo":          "ExponentPushToken[abc]",
+		"Space":         "a b",
+		"LiteralEscape": "..%2fx", // sent double-encoded, so it must arrive as text
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+
+			resp := f.do(t, http.MethodDelete, tokens+url.PathEscape(token), "", true)
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			got, err := url.PathUnescape(strings.TrimPrefix(f.user.last(t).URI, tokens))
+			require.NoError(t, err)
+			assert.Equal(t, token, got)
+		})
+	}
+}
+
+// No spelling of a login path may reach the upstream once the login limit is
+// used up, neither as a fresh allowance nor on the looser refresh limit.
+func TestLoginRateLimitHoldsForEverySpelling(t *testing.T) {
+	f := newFixture(t)
+
+	for range 20 {
+		require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/otp/verify", "", false).StatusCode)
+	}
+
+	for _, path := range []string{
+		"/api/v1/auth/otp/verify",
+		"/api/v1/auth/otp/verify/",
+		"/API/V1/AUTH/OTP/VERIFY",
+		"/api/v1/auth/otp/verify?x=1",
+		"/api/v1/auth//otp/verify",
+		"/api/v1/auth/%6ftp/verify",
+		"/api/v1/auth/./otp/verify",
+		"/api/v1/auth/refresh/../otp/verify",
+		"/api/v1/auth/refresh%2f..%2fotp/verify",
+		"/api/v1/auth/refresh/x",
+		"/api/v1/auth/refresh;x",
+		"/api/v1/auth/logout%20",
+	} {
+		resp := f.do(t, http.MethodPost, path, "", false)
+
+		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, path)
+		assert.NotEmpty(t, resp.Header.Get(fiber.HeaderRetryAfter), path)
+	}
+
+	assert.Len(t, f.auth.got, 20)
+	assert.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/refresh", "", false).StatusCode, "refresh is counted apart")
+}
+
+func TestLogoutEverywhereRejectsOtherAuthorizationForms(t *testing.T) {
+	f := newFixture(t)
+
+	for name, values := range map[string][]string{
+		"LowercaseScheme": {"bearer " + f.token},
+		"DoubleSpace":     {"Bearer  " + f.token},
+		"Tab":             {"Bearer\t" + f.token},
+		"NoToken":         {"Bearer "},
+		"Malformed":       {"Bearer a.b.c"},
+		"BadHeaderFirst":  {"Bearer nope", "Bearer " + f.token},
+	} {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/auth/sessions", nil)
+		for _, v := range values {
+			req.Header.Add("Authorization", v)
+		}
+
+		resp, err := f.app.Test(req)
+		require.NoError(t, err)
+
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, name)
+	}
+
+	assert.Empty(t, f.auth.got)
 }

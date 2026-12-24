@@ -6,12 +6,14 @@ import (
 	"github.com/SamPariat/roundup/services/auth-service/internal/application"
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain"
 	"github.com/SamPariat/roundup/services/auth-service/internal/transport/http/dtos"
+	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/response"
 	"github.com/gofiber/fiber/v3"
 )
 
-// AuthHandler handles HTTP requests for login, refresh, and logout. All of its
-// routes are public: they are how a client gets a token in the first place.
+// AuthHandler handles HTTP requests for login, refresh, and logout. Its routes
+// are public, since they are how a client gets a token in the first place; only
+// LogoutAll needs a logged-in caller.
 //
 // Web clients (X-Client: web) keep the refresh token in an httpOnly cookie
 // instead of the response body; every other client gets it in the body.
@@ -94,6 +96,22 @@ func (h *AuthHandler) Logout(c fiber.Ctx) error {
 
 	if err := h.tokens.Logout(c.Context(), token); err != nil {
 		return response.Error(c, authErrorStatus(err), err)
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// LogoutAll handles DELETE /api/v1/auth/sessions: it ends every session of the
+// caller named by X-User-ID. Access tokens already issued keep working until
+// they expire. A web client keeps its cookie if this fails:
+// losing it would look like success while the other devices stay logged in.
+func (h *AuthHandler) LogoutAll(c fiber.Ctx) error {
+	if err := h.tokens.LogoutAll(c.Context(), middleware.UserIDFrom(c)); err != nil {
+		return response.Error(c, authErrorStatus(err), err)
+	}
+
+	if isWebClient(c) {
+		c.Cookie(clearedRefreshCookie(h.cookieSecure))
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
+	"strings"
 )
 
 // redacted replaces the value of every sensitive key in a logged body.
@@ -13,12 +15,13 @@ const redacted = "[REDACTED]"
 // sensitiveKeys are JSON keys whose values must never reach the logs: the
 // OTP code, the tokens that would let a log reader act as the user, and
 // personal phone numbers (a user's own, and the contacts they upload).
-var sensitiveKeys = map[string]struct{}{
-	"code":         {},
-	"accessToken":  {},
-	"refreshToken": {},
-	"phone":        {},
-	"phones":       {},
+var sensitiveKeys = []string{"code", "accessToken", "refreshToken", "phone", "phones"}
+
+// hasKey reports whether key is one of keys, ignoring case the way
+// encoding/json and Fiber's query binding do: "RefreshToken" is accepted as
+// refreshToken, so it must be hidden like it.
+func hasKey(keys []string, key string) bool {
+	return slices.ContainsFunc(keys, func(k string) bool { return strings.EqualFold(k, key) })
 }
 
 // redact returns b as compact JSON with the value of every sensitive key, at
@@ -55,7 +58,7 @@ func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, child := range t {
-			if _, ok := sensitiveKeys[k]; ok {
+			if hasKey(sensitiveKeys, k) {
 				t[k] = redacted // whatever its type, so a nested secret never leaks
 			} else {
 				t[k] = redactValue(child)
