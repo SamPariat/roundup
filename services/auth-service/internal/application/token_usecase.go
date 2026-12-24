@@ -9,7 +9,8 @@ import (
 )
 
 // reuseWindow is how long after its first use a refresh token still works. A
-// stolen copy used within it goes unnoticed, so keep it short.
+// stolen copy used within it is only caught at the next refresh, so keep it
+// short.
 const reuseWindow = 10 * time.Second
 
 // TokenUseCase refreshes and revokes sessions using refresh tokens.
@@ -28,8 +29,11 @@ func NewTokenUseCase(sessions domain.SessionRepository, issuer *TokenIssuer) *To
 // is marked used and a new one is issued on the same session.
 //
 // A used token still works for reuseWindow, because an honest client can repeat
-// itself: two browser tabs refresh at once, or a phone loses the response.
-// After that it was probably copied — the client that rotated it should hold
+// itself: two browser tabs refresh at once, or a phone loses the response. It
+// gets the same new token again, so a thief who repeats it shares the client's
+// next token, and whichever of them uses that one later is caught.
+//
+// After the window it was probably copied — the client that rotated it should hold
 // the newer one. Since we cannot tell which party is the thief, the whole
 // session is revoked and both must log in again.
 // Returns domain.ErrInvalidRefreshToken in every rejection case.
@@ -56,12 +60,9 @@ func (u *TokenUseCase) Refresh(ctx context.Context, token string) (*domain.Token
 		return nil, domainerr.New(domain.ErrInvalidRefreshToken, "token reuse detected; session revoked")
 	}
 
-	next, hash, err := newRefreshToken()
-	if err != nil {
-		return nil, err
-	}
+	next := u.issuer.nextRefreshToken(token)
 
-	if err := u.sessions.Rotate(ctx, stored.ID, stored.SessionID, hash, expiresAt); err != nil {
+	if err := u.sessions.Rotate(ctx, stored.ID, stored.SessionID, hashRefreshToken(next), expiresAt); err != nil {
 		return nil, err
 	}
 

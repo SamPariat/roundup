@@ -15,6 +15,7 @@ import (
 const createRefreshToken = `-- name: CreateRefreshToken :exec
 INSERT INTO refresh_tokens (session_id, token_hash, expires_at)
 VALUES ($1, $2, $3)
+ON CONFLICT (token_hash) DO NOTHING
 `
 
 type CreateRefreshTokenParams struct {
@@ -23,7 +24,8 @@ type CreateRefreshTokenParams struct {
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 }
 
-// Stores the hash of a refresh token issued for a session.
+// Stores the hash of a refresh token issued for a session. A repeated refresh
+// issues the same token again, which changes nothing.
 func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error {
 	_, err := q.db.Exec(ctx, createRefreshToken, arg.SessionID, arg.TokenHash, arg.ExpiresAt)
 	return err
@@ -89,6 +91,20 @@ func (q *Queries) GetRefreshToken(ctx context.Context, tokenHash []byte) (GetRef
 		&i.SessionCreatedAt,
 	)
 	return i, err
+}
+
+const lockSession = `-- name: LockSession :exec
+SELECT 1
+FROM sessions
+WHERE id = $1
+    FOR NO KEY UPDATE
+`
+
+// Makes rotations of one session take turns. Otherwise two of them can each
+// wait for a token row the other has locked.
+func (q *Queries) LockSession(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockSession, id)
+	return err
 }
 
 const markRefreshTokenUsed = `-- name: MarkRefreshTokenUsed :exec

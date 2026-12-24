@@ -185,7 +185,7 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 - [x] `0002_create_sessions.sql` — `sessions` (one per login) + `refresh_tokens` (hashed, `used_at`)
 - [x] Issue short-lived access JWT (5 min, `sub` = user ID), Ed25519-signed with a `kid` header
 - [x] Issue refresh token (30 days) — store only its SHA-256 hash
-- [x] Rotate refresh token on every refresh; reusing one more than 10 seconds later revokes the session
+- [x] Rotate refresh token on every refresh; a repeat within 10 seconds gets the same new token, later reuse revokes the session
 - [x] Revoke session on logout
 - [x] End a session 90 days after login, however often it was refreshed
 - [x] Log out everywhere: revoke all of a user's sessions

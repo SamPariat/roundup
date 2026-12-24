@@ -192,7 +192,9 @@ func (f *SessionRepo) Rotate(_ context.Context, oldID int64, sessionID string, n
 				t.UsedAt = &now
 			}
 
-			f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: t.UserID, ExpiresAt: expiresAt, SessionCreatedAt: t.SessionCreatedAt}, newHash)
+			if _, ok := f.tokens[string(newHash)]; !ok {
+				f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: t.UserID, ExpiresAt: expiresAt, SessionCreatedAt: t.SessionCreatedAt}, newHash)
+			}
 
 			return nil
 		}

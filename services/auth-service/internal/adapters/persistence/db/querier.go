@@ -18,7 +18,8 @@ type Querier interface {
 	CountOTPCodesSince(ctx context.Context, arg CountOTPCodesSinceParams) (int64, error)
 	// Stores a newly sent code. Only its hash is kept.
 	CreateOTPCode(ctx context.Context, arg CreateOTPCodeParams) error
-	// Stores the hash of a refresh token issued for a session.
+	// Stores the hash of a refresh token issued for a session. A repeated refresh
+	// issues the same token again, which changes nothing.
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	// Starts a login session for a user and returns its ID.
 	CreateSession(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
@@ -33,6 +34,9 @@ type Querier interface {
 	GetRefreshToken(ctx context.Context, tokenHash []byte) (GetRefreshTokenRow, error)
 	// Counts one wrong guess against a code.
 	IncrementOTPAttempts(ctx context.Context, id int64) error
+	// Makes rotations of one session take turns. Otherwise two of them can each
+	// wait for a token row the other has locked.
+	LockSession(ctx context.Context, id uuid.UUID) error
 	// Records when a refresh token was first used. A repeat changes nothing, so it
 	// cannot extend the time a used token still works.
 	MarkRefreshTokenUsed(ctx context.Context, id int64) error

@@ -75,8 +75,8 @@ func (r *PostgresSessionRepository) FindRefreshToken(ctx context.Context, tokenH
 // Rotate marks oldID used and adds a new token to the session, atomically.
 // The session's expired tokens are deleted in the same transaction, so the
 // table does not grow forever.
-// If oldID was already used (a repeated or concurrent refresh), it keeps the
-// time of its first use.
+// A repeated or concurrent refresh brings the same new token and changes
+// nothing: oldID keeps the time of its first use.
 func (r *PostgresSessionRepository) Rotate(ctx context.Context, oldID int64, sessionID string, newHash []byte, expiresAt time.Time) error {
 	sid, err := uuid.Parse(sessionID)
 	if err != nil {
@@ -85,6 +85,10 @@ func (r *PostgresSessionRepository) Rotate(ctx context.Context, oldID int64, ses
 
 	return postgres.InTx(ctx, r.pool, func(tx pgx.Tx) error {
 		q := r.queries.WithTx(tx)
+
+		if err := q.LockSession(ctx, sid); err != nil {
+			return err
+		}
 
 		if err := q.MarkRefreshTokenUsed(ctx, oldID); err != nil {
 			return err

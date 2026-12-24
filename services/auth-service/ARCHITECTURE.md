@@ -5,7 +5,7 @@
 auth-service logs users in with their phone number and issues the tokens every other service relies on. A user requests a one-time code (sent by SMS; logged in beta), verifies it, and receives:
 
 - an **access token**: a 5-minute JWT signed with **Ed25519** (`shared/authtoken`). The gateway verifies it with the public key and turns its `sub` into the `X-User-ID` header for upstream services.
-- a **refresh token**: 32 random bytes, valid 30 days (never past 90 days after login), **rotated on every use**. Only its SHA-256 hash is stored.
+- a **refresh token**: 256 bits, random at login and then derived from the one before it, valid 30 days (never past 90 days after login), **rotated on every use**. Only its SHA-256 hash is stored.
 
 Users themselves live in user-service. At login, auth-service calls user-service's internal `POST /api/v1/users` (create-or-get) to turn a verified phone into a user ID. The routes are public, since they are how a client gets a token in the first place; only logging out everywhere needs a logged-in caller.
 
@@ -65,7 +65,9 @@ POST /otp/verify {phone, code}
 
 Each refresh marks the presented token **used** and issues a new one on the same session, in one transaction that also deletes the session's expired tokens. Used tokens stay until they expire, so reuse can still be detected.
 
-A used token still works for **10 seconds after its first use** (`reuseWindow`), and each repeat gets its own new token. Honest clients do repeat themselves: two browser tabs refresh at once with the same cookie, or a phone loses the response and tries again. The cost is that a stolen copy used inside those 10 seconds goes unnoticed, and the thief stays logged in until the session ends. Repeats do not extend the window.
+A used token still works for **10 seconds after its first use** (`reuseWindow`), and each repeat gets the **same new token** again. Honest clients do repeat themselves: two browser tabs refresh at once with the same cookie, or a phone loses the response and tries again. Repeats do not extend the window.
+
+Only hashes are stored, so the new token cannot be looked up. It is derived instead: `HMAC-SHA256(signing key, "refresh-token:" + old token)`. Without the key, an old token reveals nothing about later ones. Because everyone who repeats a token shares the next one, a thief who gets in within the 10 seconds is caught when the second of the two uses that next token, normally about 5 minutes later. The cost is rare: if a slow response puts an already used token back in the browser's cookie, for example during quick page reloads, the user has to log in again.
 
 If a used token is presented **later than that**, it was probably copied: the legitimate client should already hold the newer one. We can't tell which party is the thief, so the **whole session is revoked**; both must log in again. A phone that lost the response and retries after the 10 seconds looks the same, so its user must log in again too. Logout revokes the session the same way.
 
