@@ -38,6 +38,6 @@ func RegisterRoutes(app *fiber.App, h *Handlers) {
 	history.Post("/", h.History.Record)
 
 	// The /internal routes are for other services; the gateway doesn't route
-	// them, so they are reachable only on the internal network.
-	app.Post(api.VenuePhotoURLsPath, h.Venue.PhotoURLs)
+	// them, and InternalCaller hides them should a request get through anyway.
+	app.Post(api.VenuePhotoURLsPath, middleware.InternalCaller(), h.Venue.PhotoURLs)
 }

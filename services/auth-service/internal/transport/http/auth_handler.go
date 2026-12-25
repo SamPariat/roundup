@@ -11,14 +11,14 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// AuthHandler handles HTTP requests for login, refresh, and logout. Its routes
-// are public, since they are how a client gets a token in the first place; only
-// LogoutAll needs a logged-in caller.
+// AuthHandler handles HTTP requests for passkeys, recovery, refresh, and
+// logout. Signing up, logging in and recovering are public, since they are how
+// a client gets a token in the first place.
 //
 // Web clients (X-Client: web) keep the refresh token in an httpOnly cookie
 // instead of the response body; every other client gets it in the body.
 type AuthHandler struct {
-	otp          *application.OTPUseCase
+	passkeys     *application.PasskeyUseCase
 	tokens       *application.TokenUseCase
 	cookieSecure bool
 }
@@ -26,41 +26,8 @@ type AuthHandler struct {
 // NewAuthHandler constructs an AuthHandler with the given use cases.
 // cookieSecure sets the Secure attribute of the web refresh cookie; it is
 // false only for plain-http local development.
-func NewAuthHandler(otp *application.OTPUseCase, tokens *application.TokenUseCase, cookieSecure bool) *AuthHandler {
-	return &AuthHandler{otp: otp, tokens: tokens, cookieSecure: cookieSecure}
-}
-
-// RequestOTP handles POST /api/v1/auth/otp/request. Returns 202: the code is
-// on its way, and the response says nothing more.
-func (h *AuthHandler) RequestOTP(c fiber.Ctx) error {
-	var req dtos.RequestOTPRequest
-	if err := c.Bind().Body(&req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err)
-	}
-
-	if err := h.otp.Request(c.Context(), req.Phone); err != nil {
-		return response.Error(c, authErrorStatus(err), err)
-	}
-
-	return c.SendStatus(fiber.StatusAccepted)
-}
-
-// VerifyOTP handles POST /api/v1/auth/otp/verify.
-func (h *AuthHandler) VerifyOTP(c fiber.Ctx) error {
-	var req dtos.VerifyOTPRequest
-	if err := c.Bind().Body(&req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err)
-	}
-
-	result, err := h.otp.Verify(c.Context(), req.Phone, req.Code)
-	if err != nil {
-		return response.Error(c, authErrorStatus(err), err)
-	}
-
-	login := dtos.LoginToResponse(result)
-	h.moveRefreshTokenToCookie(c, &login.TokenPairResponse)
-
-	return c.Status(fiber.StatusOK).JSON(response.OK(login))
+func NewAuthHandler(passkeys *application.PasskeyUseCase, tokens *application.TokenUseCase, cookieSecure bool) *AuthHandler {
+	return &AuthHandler{passkeys: passkeys, tokens: tokens, cookieSecure: cookieSecure}
 }
 
 // Refresh handles POST /api/v1/auth/refresh. The refresh token comes from the
@@ -157,12 +124,16 @@ func refreshTokenFrom(c fiber.Ctx) (string, error) {
 // authErrorStatus maps domain sentinel errors to HTTP status codes for auth.
 func authErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, domain.ErrInvalidPhone):
+	case errors.Is(err, domain.ErrInvalidName), errors.Is(err, domain.ErrInvalidUsername):
 		return fiber.StatusBadRequest
-	case errors.Is(err, domain.ErrInvalidCode), errors.Is(err, domain.ErrInvalidRefreshToken):
+	case errors.Is(err, domain.ErrInvalidChallenge), errors.Is(err, domain.ErrInvalidPasskey),
+		errors.Is(err, domain.ErrInvalidRecoveryCode), errors.Is(err, domain.ErrInvalidRefreshToken):
 		return fiber.StatusUnauthorized
-	case errors.Is(err, domain.ErrTooManyRequests), errors.Is(err, domain.ErrTooManyAttempts):
-		return fiber.StatusTooManyRequests
+	case errors.Is(err, domain.ErrPasskeyNotFound):
+		return fiber.StatusNotFound
+	case errors.Is(err, domain.ErrUsernameTaken), errors.Is(err, domain.ErrPasskeyRegistered),
+		errors.Is(err, domain.ErrLastPasskey):
+		return fiber.StatusConflict
 	case errors.Is(err, domain.ErrUserServiceUnavailable):
 		return fiber.StatusServiceUnavailable
 	default:

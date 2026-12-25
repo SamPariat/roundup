@@ -29,16 +29,18 @@ servers:
 tags:
   - name: Auth
     description: |
-      Phone OTP login, token refresh and logout. The gateway rate limits the OTP
-      routes to 20 requests per 15 minutes per client, and refresh and logout
-      together to 300. A client is an IPv4 address or an IPv6 /64 network.
-      Logging out everywhere needs a token and has no such limit.
+      Passkey signup and login, account recovery, token refresh and logout.
+      There are no passwords. The gateway rate limits the passkey and recovery
+      routes that take a token or start a login to 20 requests per 15 minutes
+      per client, and refresh and logout together to 300. A client is an IPv4
+      address or an IPv6 /64 network. Listing passkeys and logging out
+      everywhere need a token and have no such limit.
   - name: Users
     description: The signed-in user's profile.
   - name: Device tokens
     description: Push notification tokens for the signed-in user.
   - name: Squads
-    description: Groups of friends. Any member adds people by phone; admins remove people and change roles.
+    description: Groups of friends. Any member adds people by username; admins remove people and change roles.
   - name: Venues
     description: Venue search and details, backed by Google Places.
   - name: Favorites
@@ -58,59 +60,164 @@ security:
 paths:
   # ─── Auth ────────────────────────────────────────────────────────────────
 
-  /api/v1/auth/otp/request:
+  /api/v1/auth/passkeys/register/begin:
     x-service: auth-service
     post:
       tags: [Auth]
-      operationId: requestOTP
-      summary: Send a login code by SMS
+      operationId: beginRegistration
+      summary: Start a signup
       description: |
-        Sends a 6-digit code to the phone, valid for 5 minutes. At most 3 codes
-        per phone per 15 minutes.
-      parameters:
-        - $ref: '#/components/parameters/XClient'
-      security: []
+        Checks the name and username and returns the options for creating a
+        passkey. Valid for 5 minutes.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/RequestOTPRequest'
+              $ref: '#/components/schemas/RegisterBeginRequest'
+      security: []
       responses:
-        '202':
-          description: Code sent. No body.
+        '200':
+          description: Create a passkey with these options.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Challenge'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '409':
+          description: The username is taken.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /api/v1/auth/otp/verify:
+  /api/v1/auth/passkeys/register/finish:
     x-service: auth-service
     post:
       tags: [Auth]
-      operationId: verifyOTP
-      summary: Exchange a login code for tokens
+      operationId: finishRegistration
+      summary: Finish a signup or a recovery
       description: |
-        Verifies the code and returns an access/refresh token pair. Creates the
-        user on first login (`isNewUser: true`). After 5 wrong attempts the code
-        is burned and a new one must be requested.
+        Verifies the new passkey and logs in. Finishes both a signup and a recovery;
+        the challenge says which. The answer carries the recovery code, shown only
+        this once. A request that failed with 503 can be sent again.
+
+        A recovery also removes every other passkey, ends every session and replaces
+        the recovery code.
 
         A web client (`X-Client: web`) gets the refresh token as an httpOnly
         `roundup_refresh` cookie instead of in the body.
       parameters:
         - $ref: '#/components/parameters/XClient'
-      security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VerifyOTPRequest'
+              $ref: '#/components/schemas/FinishPasskeyRequest'
+      security: []
+      responses:
+        '201':
+          description: Logged in.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Signup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidPasskey'
+        '409':
+          description: The username is taken, or the passkey is already registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/passkeys/login/begin:
+    x-service: auth-service
+    post:
+      tags: [Auth]
+      operationId: beginLogin
+      summary: Start a login
+      description: |
+        Returns the options for signing in with a passkey. Nothing is sent, and the
+        answer says nothing about which accounts exist.
+      security: []
+      responses:
+        '200':
+          description: Sign in with these options.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Challenge'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/passkeys/login/finish:
+    x-service: auth-service
+    post:
+      tags: [Auth]
+      operationId: finishLogin
+      summary: Log in with a passkey
+      description: |
+        Verifies the passkey and returns a token pair and an `addPasskeyToken`.
+
+        A web client (`X-Client: web`) gets the refresh token as an httpOnly
+        `roundup_refresh` cookie instead of in the body.
+      parameters:
+        - $ref: '#/components/parameters/XClient'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishPasskeyRequest'
+      security: []
       responses:
         '200':
           description: Logged in.
@@ -128,15 +235,230 @@ paths:
                     required: [data]
                     properties:
                       data:
-                        $ref: '#/components/schemas/LoginResponse'
+                        $ref: '#/components/schemas/PasskeyLogin'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
-          $ref: '#/components/responses/InvalidCode'
+          $ref: '#/components/responses/InvalidPasskey'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/recovery/begin:
+    x-service: auth-service
+    post:
+      tags: [Auth]
+      operationId: beginRecovery
+      summary: Start recovering an account
+      description: |
+        Takes the recovery code and returns the options for creating a new passkey;
+        send it to `/api/v1/auth/passkeys/register/finish`. The code is not used up
+        until that succeeds. Spaces, dashes and letter case are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryBeginRequest'
+      security: []
+      responses:
+        '200':
+          description: Create a passkey with these options.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Challenge'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: The recovery code is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/passkeys/add/begin:
+    x-service: auth-service
+    post:
+      tags: [Auth]
+      operationId: beginAddPasskey
+      summary: Start adding a passkey
+      description: |
+        Needs the `addPasskeyToken` from a passkey login in the last 10 minutes, so
+        an access token alone cannot add a passkey. The token is not used up until
+        `finish` succeeds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPasskeyBeginRequest'
+      responses:
+        '200':
+          description: Create a passkey with these options.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Challenge'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/passkeys/add/finish:
+    x-service: auth-service
+    post:
+      tags: [Auth]
+      operationId: finishAddPasskey
+      summary: Add a passkey
+      description: |
+        Verifies and stores the new passkey.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishPasskeyRequest'
+      responses:
+        '201':
+          description: Added.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Passkey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: The access token, challenge or passkey is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: This passkey is already registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/passkeys:
+    x-service: auth-service
+    get:
+      tags: [Auth]
+      operationId: listPasskeys
+      summary: List my passkeys
+      description: |
+        Oldest first.
+      responses:
+        '200':
+          description: My passkeys.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PasskeysResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/passkeys/{passkeyID}:
+    x-service: auth-service
+    delete:
+      tags: [Auth]
+      operationId: removePasskey
+      summary: Remove a passkey
+      description: |
+        The last passkey cannot be removed. Needs a fresh `addPasskeyToken`, which
+        is used up only if the passkey is removed. Existing sessions are not ended.
+      parameters:
+        - name: passkeyID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Add-Passkey-Token
+          in: header
+          required: true
+          description: The `addPasskeyToken` from a passkey login.
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Removed. No body.
+        '401':
+          description: The access token or the `addPasskeyToken` is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: I have no passkey with this ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: It is my only passkey.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -307,7 +629,11 @@ paths:
       tags: [Users]
       operationId: deleteMe
       summary: Delete my account
-      description: Soft-deletes the user and removes all their device tokens.
+      description: |
+        Removes everything that can log in to the account (passkeys, recovery
+        code, sessions), then soft-deletes the user and removes all their device
+        tokens. The username is never given to anyone else. After a failure it
+        is safe to try again.
       responses:
         '204':
           description: Deleted. No body.
@@ -317,6 +643,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '502':
           $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -382,49 +710,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-        '502':
-          $ref: '#/components/responses/BadGateway'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /api/v1/users/lookup:
-    x-service: user-service
-    post:
-      tags: [Users]
-      operationId: lookupUsers
-      summary: Find which contacts are on Roundup
-      description: |
-        Send phone numbers from the device's contacts; the response lists the
-        ones that belong to Roundup users, so the app can offer to add them to
-        a squad. Invalid numbers are skipped, duplicates collapse, and the
-        caller is never in the result. Numbers go in the body so they stay out
-        of URLs and request logs.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LookupUsersRequest'
-      responses:
-        '200':
-          description: The Roundup users among the numbers, in no particular order.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/X-Request-ID'
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/SuccessEnvelope'
-                  - type: object
-                    required: [data]
-                    properties:
-                      data:
-                        $ref: '#/components/schemas/LookupUsersResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '502':
           $ref: '#/components/responses/BadGateway'
         '500':
@@ -585,10 +870,10 @@ paths:
     post:
       tags: [Squads]
       operationId: addSquadMember
-      summary: Add someone by phone
+      summary: Add someone by username
       description: |
-        Any member can add people. The number must belong to a Roundup user
-        (see `POST /api/v1/users/lookup`). A squad holds at most 50 members.
+        Any member can add people. The username must belong to a Roundup user.
+        A squad holds at most 50 members.
       requestBody:
         required: true
         content:
@@ -616,7 +901,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: The squad does not exist, I am not in it, or no Roundup user has this number.
+          description: The squad does not exist, I am not in it, or no Roundup user has this username.
           content:
             application/json:
               schema:
@@ -1551,11 +1836,13 @@ paths:
         description: user-service (direct; the gateway answers 404)
     post:
       tags: [Internal]
-      operationId: createOrGetUser
-      summary: Create or fetch a user by phone
+      operationId: createUser
+      summary: Create a user
       description: |
-        Called by auth-service after a code is verified. Returns the existing
-        user if the phone is already registered. Blocked at the gateway.
+        Called by auth-service at signup, with the ID it picked. Repeating the
+        request returns the stored user. Blocked at the gateway.
+      parameters:
+        - $ref: '#/components/parameters/InternalCaller'
       security: []
       requestBody:
         required: true
@@ -1570,6 +1857,99 @@ paths:
           $ref: '#/components/responses/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No `X-Internal-Caller` header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Another account has or had this username.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/usernames/{username}:
+    x-service: user-service
+    servers:
+      - url: http://localhost:3002
+        description: user-service (direct; the gateway doesn't route /internal)
+    get:
+      tags: [Internal]
+      operationId: checkUsername
+      summary: Is a username free?
+      description: Called by auth-service at signup. Deleted users keep their usernames.
+      parameters:
+        - $ref: '#/components/parameters/InternalCaller'
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      security: []
+      responses:
+        '200':
+          description: Whether it is free.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/X-Request-ID'
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/UsernameAvailability'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No `X-Internal-Caller` header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /internal/v1/users/{userID}/revoke:
+    x-service: auth-service
+    servers:
+      - url: http://localhost:3001
+        description: auth-service (direct; the gateway doesn't route /internal)
+    post:
+      tags: [Internal]
+      operationId: revokeUser
+      summary: Remove everything that can log in to an account
+      description: |
+        Called by user-service when an account is deleted. Deletes the user's
+        passkeys, recovery code and challenges and revokes every session.
+        Idempotent.
+      parameters:
+        - $ref: '#/components/parameters/InternalCaller'
+        - name: userID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      security: []
+      responses:
+        '204':
+          description: Revoked. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No `X-Internal-Caller` header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1586,6 +1966,8 @@ paths:
         Called by event-service, which stores a nominated venue's photo `ref`.
         The URLs expire, so look them up for each response and never store them.
         Each ref is a billed Google call.
+      parameters:
+        - $ref: '#/components/parameters/InternalCaller'
       security: []
       requestBody:
         required: true
@@ -1613,6 +1995,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+        '404':
+          description: No `X-Internal-Caller` header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1626,6 +2014,8 @@ paths:
       operationId: confirmDueEvents
       summary: Confirm events past their voting deadline
       description: 'Called by scheduler-service every minute. Idempotent and safe to run concurrently: each event is confirmed once.'
+      parameters:
+        - $ref: '#/components/parameters/InternalCaller'
       security: []
       responses:
         '200':
@@ -1643,6 +2033,12 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/DueResponse'
+        '404':
+          description: No `X-Internal-Caller` header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1656,6 +2052,8 @@ paths:
       operationId: closeDueEvents
       summary: Close nights that started 12 hours ago
       description: 'Called by scheduler-service every minute. Closes CONFIRMED and ACTIVE events and records their visits as the creator. Idempotent and safe to run concurrently.'
+      parameters:
+        - $ref: '#/components/parameters/InternalCaller'
       security: []
       responses:
         '200':
@@ -1673,6 +2071,12 @@ paths:
                     properties:
                       data:
                         $ref: '#/components/schemas/DueResponse'
+        '404':
+          description: No `X-Internal-Caller` header.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1711,7 +2115,7 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        The `accessToken` from `/auth/otp/verify` or `/auth/refresh`: an
+        The `accessToken` from a passkey signup or login or `/auth/refresh`: an
         EdDSA-signed JWT valid for 5 minutes. The gateway verifies it and
         forwards the user ID to the service as `X-User-ID`.
 
@@ -1734,6 +2138,15 @@ components:
         type: string
 
   parameters:
+    InternalCaller:
+      name: X-Internal-Caller
+      in: header
+      required: true
+      description: |
+        The calling service's name. The gateway deletes it from client requests;
+        without it the route answers 404.
+      schema:
+        type: string
     XClient:
       name: X-Client
       in: header
@@ -1852,7 +2265,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             success: false
-            error: phone must be in E.164 format, e.g. +919876543210
+            error: 'username must be 3 to 20 characters: letters, digits or underscores'
     Unauthorized:
       description: The bearer token is missing, invalid or expired.
       headers:
@@ -1888,15 +2301,15 @@ components:
           example:
             success: false
             error: 'you are not allowed to do this in this squad: squad:edit'
-    InvalidCode:
-      description: The code is wrong, expired, already used or was never requested.
+    InvalidPasskey:
+      description: The challenge is invalid, expired or used, or the passkey did not verify.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             success: false
-            error: invalid or expired code
+            error: invalid or expired challenge
     InvalidRefreshToken:
       description: The refresh token is unknown, expired or revoked, or its session is over 90 days old.
       content:
@@ -1943,14 +2356,14 @@ components:
             success: false
             error: 'venue already saved: ChIJN1t_tDeuEmsRUsoyG83frY4'
     TooManyRequests:
-      description: Rate limited, either per client IP at the gateway or per phone at auth-service.
+      description: Rate limited per client IP at the gateway.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             success: false
-            error: too many code requests, try again later
+            error: too many requests, try again later
     BadGateway:
       description: The gateway could not reach the upstream service in time.
       content:
@@ -1995,27 +2408,64 @@ components:
 
     # ─── Auth ──────────────────────────────────────────────────────────────
 
-    Phone:
+    Name:
       type: string
-      description: E.164 phone number.
-      pattern: '^\+[1-9]\d{7,14}$'
-      example: '+919876543210'
-    RequestOTPRequest:
+      description: Trimmed; 1 to 50 characters, no control characters.
+      example: Sam
+    Username:
+      type: string
+      description: Stored lowercase. 3 to 20 characters of `a-z 0-9 _`; never reused.
+      pattern: '^[a-zA-Z0-9_]{3,20}$'
+      example: sam_p
+    RegisterBeginRequest:
       type: object
-      required: [phone]
+      required: [name, username]
       properties:
-        phone:
-          $ref: '#/components/schemas/Phone'
-    VerifyOTPRequest:
+        name:
+          $ref: '#/components/schemas/Name'
+        username:
+          $ref: '#/components/schemas/Username'
+    RecoveryBeginRequest:
       type: object
-      required: [phone, code]
+      required: [recoveryCode]
       properties:
-        phone:
-          $ref: '#/components/schemas/Phone'
-        code:
+        recoveryCode:
           type: string
-          pattern: '^\d{6}$'
-          example: '123456'
+          description: The 26-character code from signup or the last recovery.
+          example: 0V9K-3M2P-7QWX-4HJT-8RBN-5CDE-6F
+    AddPasskeyBeginRequest:
+      type: object
+      required: [addPasskeyToken]
+      properties:
+        addPasskeyToken:
+          type: string
+    Challenge:
+      type: object
+      required: [challengeToken, options]
+      properties:
+        challengeToken:
+          type: string
+          description: Send it back with `finish`. Single use, valid for 5 minutes.
+        options:
+          type: object
+          description: |
+            WebAuthn options. Pass `publicKey` to `navigator.credentials.create`
+            or `.get` (or the platform's equivalent).
+          required: [publicKey]
+          properties:
+            publicKey:
+              type: object
+              additionalProperties: true
+    FinishPasskeyRequest:
+      type: object
+      required: [challengeToken, credential]
+      properties:
+        challengeToken:
+          type: string
+        credential:
+          type: object
+          description: The PublicKeyCredential as JSON (its `toJSON()` shape).
+          additionalProperties: true
     RefreshTokenRequest:
       type: object
       properties:
@@ -2038,39 +2488,90 @@ components:
         refreshTokenExpiresAt:
           type: string
           format: date-time
-    LoginResponse:
+    Signup:
       allOf:
         - $ref: '#/components/schemas/TokenPair'
         - type: object
-          required: [userID, isNewUser]
+          required: [userID, recoveryCode]
           properties:
             userID:
               type: string
               format: uuid
-            isNewUser:
-              type: boolean
-              description: True on the first login; the app should ask for a name.
+            recoveryCode:
+              type: string
+              description: The only way back in if every passkey is lost. Shown only once.
+    PasskeyLogin:
+      allOf:
+        - $ref: '#/components/schemas/TokenPair'
+        - type: object
+          required: [userID, addPasskeyToken, addPasskeyTokenExpiresAt]
+          properties:
+            userID:
+              type: string
+              format: uuid
+            addPasskeyToken:
+              type: string
+              description: Allows adding or removing a passkey for 10 minutes. Single use.
+            addPasskeyTokenExpiresAt:
+              type: string
+              format: date-time
+    Passkey:
+      type: object
+      required: [id, name, createdAt, lastUsedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Where the passkey is kept, e.g. iCloud Keychain, or "Passkey" if unknown.
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null until first used to log in.
+    PasskeysResponse:
+      type: object
+      required: [passkeys]
+      properties:
+        passkeys:
+          type: array
+          items:
+            $ref: '#/components/schemas/Passkey'
 
     # ─── Users ─────────────────────────────────────────────────────────────
 
     CreateUserRequest:
       type: object
-      required: [phone]
-      properties:
-        phone:
-          $ref: '#/components/schemas/Phone'
-    User:
-      type: object
-      required: [id, phone, name, avatarURL, createdAt, updatedAt]
+      required: [id, username, name]
       properties:
         id:
           type: string
           format: uuid
-        phone:
-          $ref: '#/components/schemas/Phone'
+        username:
+          $ref: '#/components/schemas/Username'
+        name:
+          $ref: '#/components/schemas/Name'
+    UsernameAvailability:
+      type: object
+      required: [available]
+      properties:
+        available:
+          type: boolean
+    User:
+      type: object
+      required: [id, username, name, avatarURL, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          $ref: '#/components/schemas/Username'
         name:
           type: string
-          description: Empty until the user sets one.
         avatarURL:
           type: string
           description: Empty when unset.
@@ -2118,38 +2619,6 @@ components:
           type: string
           format: date-time
 
-    LookupUsersRequest:
-      type: object
-      required: [phones]
-      properties:
-        phones:
-          type: array
-          maxItems: 500
-          items:
-            type: string
-          example: ['+919876543210', '+14155550123']
-    UserSummary:
-      type: object
-      required: [id, phone, name, avatarURL]
-      properties:
-        id:
-          type: string
-          format: uuid
-        phone:
-          $ref: '#/components/schemas/Phone'
-        name:
-          type: string
-        avatarURL:
-          type: string
-    LookupUsersResponse:
-      type: object
-      required: [users]
-      properties:
-        users:
-          type: array
-          items:
-            $ref: '#/components/schemas/UserSummary'
-
     # ─── Squads ────────────────────────────────────────────────────────────
 
     Role:
@@ -2177,10 +2646,10 @@ components:
           description: Empty removes the picture.
     AddMemberRequest:
       type: object
-      required: [phone]
+      required: [username]
       properties:
-        phone:
-          $ref: '#/components/schemas/Phone'
+        username:
+          $ref: '#/components/schemas/Username'
     ChangeRoleRequest:
       type: object
       required: [role]

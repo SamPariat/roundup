@@ -15,15 +15,15 @@ type Handlers struct {
 }
 
 // RegisterRoutes mounts all route groups onto the Fiber app.
-// All routes are versioned under /api/v1.
+// Public routes are under /api/v1; routes only other services call are behind
+// middleware.InternalCaller.
 func RegisterRoutes(app *fiber.App, h *Handlers) {
 	v1 := app.Group(api.V1)
 
 	users := v1.Group("/users")
-	// Called by auth-service after phone verification. Not a public route —
-	// the gateway must not expose it to the mobile app.
-	users.Post("/", h.User.Create)
-	users.Post("/lookup", middleware.UserID(), h.User.Lookup)
+	// Called by auth-service at signup; the gateway blocks it from clients.
+	users.Post("/", middleware.InternalCaller(), h.User.Create)
+	app.Get(api.UsernamesPath+"/:username", middleware.InternalCaller(), h.User.UsernameAvailability)
 
 	me := users.Group("/me", middleware.UserID())
 	me.Get("/", h.User.GetMe)

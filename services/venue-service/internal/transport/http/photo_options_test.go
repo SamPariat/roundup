@@ -40,6 +40,7 @@ func TestPhotoRoutesRejectBadPhotoOptions(t *testing.T) {
 
 	req := httptest.NewRequest("POST", api.VenuePhotoURLsPath, strings.NewReader(`{"refs":["r1"],"maxWidth":700}`))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(middleware.InternalCallerHeader, api.EventService)
 
 	resp, err := app.Test(req)
 	require.NoError(t, err)

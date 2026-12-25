@@ -407,16 +407,14 @@ func toDomainSquad(row db.Squad) *domain.Squad {
 	return squad
 }
 
-// toDomainMember maps a sqlc row to a domain.SquadMember, turning NULL profile
-// columns into empty strings.
+// toDomainMember maps a sqlc row to a domain.SquadMember, turning a NULL avatar
+// into an empty string.
 func toDomainMember(row db.GetSquadMemberRow) domain.SquadMember {
 	member := domain.SquadMember{
 		UserID:   row.UserID.String(),
+		Name:     row.Name,
 		Role:     domain.Role(row.Role),
 		JoinedAt: row.JoinedAt.Time,
-	}
-	if row.Name != nil {
-		member.Name = *row.Name
 	}
 
 	if row.AvatarUrl != nil {

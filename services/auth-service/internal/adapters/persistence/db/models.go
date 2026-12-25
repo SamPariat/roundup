@@ -9,14 +9,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type OtpCode struct {
-	ID         int64              `json:"id"`
-	Phone      string             `json:"phone"`
-	CodeHash   []byte             `json:"code_hash"`
-	Attempts   int32              `json:"attempts"`
-	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
-	ConsumedAt pgtype.Timestamptz `json:"consumed_at"`
-	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+type Passkey struct {
+	ID           uuid.UUID          `json:"id"`
+	CredentialID []byte             `json:"credential_id"`
+	UserID       uuid.UUID          `json:"user_id"`
+	Credential   []byte             `json:"credential"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	LastUsedAt   pgtype.Timestamptz `json:"last_used_at"`
+}
+
+type RecoveryCode struct {
+	UserID    uuid.UUID          `json:"user_id"`
+	CodeHash  []byte             `json:"code_hash"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
 type RefreshToken struct {
@@ -33,4 +38,13 @@ type Session struct {
 	UserID    uuid.UUID          `json:"user_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type WebauthnChallenge struct {
+	TokenHash []byte             `json:"token_hash"`
+	Kind      string             `json:"kind"`
+	UserID    pgtype.UUID        `json:"user_id"`
+	Data      []byte             `json:"data"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }

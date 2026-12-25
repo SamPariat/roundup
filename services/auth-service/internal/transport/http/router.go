@@ -13,14 +13,24 @@ type Handlers struct {
 }
 
 // RegisterRoutes mounts all route groups onto the Fiber app.
-// All routes are versioned under /api/v1. They are public, except that ending
-// every session needs the caller's ID from the gateway.
+// Public routes are versioned under /api/v1; those managing passkeys or ending
+// every session need the caller's ID from the gateway. The revoke route is for
+// user-service only.
 func RegisterRoutes(app *fiber.App, h *Handlers) {
 	auth := app.Group(api.V1 + "/auth")
 
-	auth.Post("/otp/request", h.Auth.RequestOTP)
-	auth.Post("/otp/verify", h.Auth.VerifyOTP)
+	auth.Post("/passkeys/register/begin", h.Auth.BeginRegistration)
+	auth.Post("/passkeys/register/finish", h.Auth.FinishRegistration)
+	auth.Post("/passkeys/login/begin", h.Auth.BeginLogin)
+	auth.Post("/passkeys/login/finish", h.Auth.FinishLogin)
+	auth.Post("/recovery/begin", h.Auth.BeginRecovery)
+	auth.Post("/passkeys/add/begin", middleware.UserID(), h.Auth.BeginAddPasskey)
+	auth.Post("/passkeys/add/finish", middleware.UserID(), h.Auth.FinishAddPasskey)
+	auth.Get("/passkeys", middleware.UserID(), h.Auth.ListPasskeys)
+	auth.Delete("/passkeys/:passkeyID", middleware.UserID(), h.Auth.RemovePasskey)
 	auth.Post("/refresh", h.Auth.Refresh)
 	auth.Post("/logout", h.Auth.Logout)
 	auth.Delete("/sessions", middleware.UserID(), h.Auth.LogoutAll)
+
+	app.Post(api.InternalUsersPath+"/:userID/revoke", middleware.InternalCaller(), h.Auth.RevokeUser)
 }

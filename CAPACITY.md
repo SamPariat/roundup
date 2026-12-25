@@ -8,8 +8,9 @@ that touch the hot paths below.
 
 - **Stack:** `make services-up` on a laptop (Docker Desktop, local Postgres).
 - **Load:** a k6 script ramped from 0 to 150 virtual users over 5 minutes
-  through the gateway. They logged in once with the beta dev OTP, and each
-  user sent a request about once a second.
+  through the gateway. They logged in once, using the SMS code login that
+  passkeys have since replaced, and each user sent a request about once a
+  second.
   - **Traffic mix:** mostly reads: profile, squads, events, favorites and
     history lists.
   - **Writes:** RSVPs, profile updates and a few new events.

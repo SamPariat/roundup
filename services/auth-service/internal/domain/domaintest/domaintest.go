@@ -8,7 +8,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -17,11 +16,14 @@ import (
 )
 
 const (
-	// Phone is the number every test logs in with.
-	Phone = "+919876543210"
-
-	// UserID is the user the fake directory returns for Phone.
+	// UserID is the user tests sign in as.
 	UserID = "7dc92d84-1950-43d6-b676-debacf84d830"
+
+	// Username is UserID's username.
+	Username = "asha"
+
+	// Name is UserID's display name.
+	Name = "Asha Rao"
 )
 
 // Clock is a controllable time source injected into use cases as `now`.
@@ -46,100 +48,6 @@ func NewKeys(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return pub, priv
 }
 
-// --- OTPRepository ---
-
-// OTPRepo is an in-memory domain.OTPRepository. Clock stamps consumed codes.
-type OTPRepo struct {
-	Codes []*domain.OTPCode
-	Clock *Clock
-}
-
-// CountSince counts the codes for phone created at or after since.
-func (f *OTPRepo) CountSince(_ context.Context, phone string, since time.Time) (int, error) {
-	n := 0
-
-	for _, c := range f.Codes {
-		if c.Phone == phone && !c.ExpiresAt.Add(-domain.OTPTTL).Before(since) {
-			n++
-		}
-	}
-
-	return n, nil
-}
-
-// Create stores a new code hash for phone.
-func (f *OTPRepo) Create(_ context.Context, phone string, hash []byte, expiresAt time.Time) error {
-	f.Codes = append(f.Codes, &domain.OTPCode{ID: int64(len(f.Codes) + 1), Phone: phone, CodeHash: hash, ExpiresAt: expiresAt})
-
-	return nil
-}
-
-// Latest returns a copy of the newest code for phone.
-func (f *OTPRepo) Latest(_ context.Context, phone string) (*domain.OTPCode, error) {
-	for _, v := range slices.Backward(f.Codes) {
-		if v.Phone == phone {
-			c := *v
-
-			return &c, nil
-		}
-	}
-
-	return nil, domain.ErrInvalidCode
-}
-
-// IncrementAttempts counts one wrong guess on the code.
-func (f *OTPRepo) IncrementAttempts(_ context.Context, id int64) error {
-	f.Codes[id-1].Attempts++
-
-	return nil
-}
-
-// Consume marks the code used, once.
-func (f *OTPRepo) Consume(_ context.Context, id int64) error {
-	if f.Codes[id-1].ConsumedAt != nil {
-		return domain.ErrInvalidCode
-	}
-
-	now := f.Clock.Now()
-	f.Codes[id-1].ConsumedAt = &now
-
-	return nil
-}
-
-// --- OTPSender ---
-
-// OTPSender records the last code sent to each phone instead of sending it.
-type OTPSender struct{ Sent map[string]string }
-
-// NewOTPSender returns a sender with nothing sent yet.
-func NewOTPSender() *OTPSender { return &OTPSender{Sent: map[string]string{}} }
-
-// Send records code as sent to phone.
-func (f *OTPSender) Send(_ context.Context, phone, code string) error {
-	f.Sent[phone] = code
-
-	return nil
-}
-
-// --- UserDirectory ---
-
-// UserDirectory always returns UserID, reporting Created, unless Err is set.
-type UserDirectory struct {
-	Created bool
-	Err     error
-	Calls   int
-}
-
-// EnsureUser returns UserID and Created, or Err.
-func (f *UserDirectory) EnsureUser(context.Context, string) (string, bool, error) {
-	f.Calls++
-	if f.Err != nil {
-		return "", false, f.Err
-	}
-
-	return UserID, f.Created, nil
-}
-
 // --- SessionRepository ---
 
 // SessionRepo is an in-memory domain.SessionRepository. Its clock stamps when
@@ -149,6 +57,9 @@ type SessionRepo struct {
 	tokens  map[string]*domain.StoredRefreshToken // keyed by string(hash)
 	revoked map[string]bool
 	nextID  int64
+
+	// onRevokeAll drops what else RevokeAll cancels, kept by Accounts.
+	onRevokeAll func(userID string)
 }
 
 // NewSessionRepo returns a repository with no sessions.
@@ -162,12 +73,24 @@ func (f *SessionRepo) add(token domain.StoredRefreshToken, hash []byte) {
 	f.tokens[string(hash)] = &token
 }
 
-// Create starts a session with its first refresh token.
-func (f *SessionRepo) Create(_ context.Context, userID string, hash []byte, expiresAt time.Time) (string, error) {
+// Add starts a session with its first refresh token, as an account
+// transaction does.
+func (f *SessionRepo) Add(userID string, session domain.NewSession) {
 	sessionID := fmt.Sprintf("session-%d", len(f.revoked)+len(f.tokens)+1)
-	f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: userID, ExpiresAt: expiresAt, SessionCreatedAt: f.clock.Now()}, hash)
+	f.add(domain.StoredRefreshToken{SessionID: sessionID, UserID: userID, ExpiresAt: session.ExpiresAt, SessionCreatedAt: f.clock.Now()}, session.TokenHash)
+}
 
-	return sessionID, nil
+// Live counts userID's sessions that are not revoked.
+func (f *SessionRepo) Live(userID string) int {
+	live := map[string]bool{}
+
+	for _, t := range f.tokens {
+		if t.UserID == userID && !f.revoked[t.SessionID] {
+			live[t.SessionID] = true
+		}
+	}
+
+	return len(live)
 }
 
 // FindRefreshToken returns a copy of the token with this hash.
@@ -212,6 +135,10 @@ func (f *SessionRepo) Revoke(_ context.Context, sessionID string) error {
 
 // RevokeAll ends every session of userID.
 func (f *SessionRepo) RevokeAll(_ context.Context, userID string) error {
+	if f.onRevokeAll != nil {
+		f.onRevokeAll(userID)
+	}
+
 	for _, t := range f.tokens {
 		if t.UserID == userID {
 			f.revoked[t.SessionID] = true

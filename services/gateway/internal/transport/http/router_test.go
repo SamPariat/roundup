@@ -120,8 +120,15 @@ func TestRoutesToUpstreams(t *testing.T) {
 		target                   func(f *fixture) *upstream
 		wantUserID               string
 	}{
-		{"AuthIsPublic", http.MethodPost, "/api/v1/auth/otp/request", `{"phone":"+919876543210"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
-		{"OTPVerifyIsPublic", http.MethodPost, "/api/v1/auth/otp/verify", `{"code":"123456"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"RegisterBeginIsPublic", http.MethodPost, "/api/v1/auth/passkeys/register/begin", `{"name":"Sam","username":"sam"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"RegisterFinishIsPublic", http.MethodPost, "/api/v1/auth/passkeys/register/finish", `{"challengeToken":"t"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"LoginBeginIsPublic", http.MethodPost, "/api/v1/auth/passkeys/login/begin", "", false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"LoginFinishIsPublic", http.MethodPost, "/api/v1/auth/passkeys/login/finish", `{"challengeToken":"t"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"RecoveryIsPublic", http.MethodPost, "/api/v1/auth/recovery/begin", `{"recoveryCode":"c"}`, false, func(f *fixture) *upstream { return f.auth }, ""},
+		{"AddPasskeyBegin", http.MethodPost, "/api/v1/auth/passkeys/add/begin", `{"addPasskeyToken":"t"}`, true, func(f *fixture) *upstream { return f.auth }, userID},
+		{"AddPasskeyFinish", http.MethodPost, "/api/v1/auth/passkeys/add/finish", `{"challengeToken":"t"}`, true, func(f *fixture) *upstream { return f.auth }, userID},
+		{"ListPasskeys", http.MethodGet, "/api/v1/auth/passkeys", "", true, func(f *fixture) *upstream { return f.auth }, userID},
+		{"RemovePasskey", http.MethodDelete, "/api/v1/auth/passkeys/p1", "", true, func(f *fixture) *upstream { return f.auth }, userID},
 		{"RefreshIsPublic", http.MethodPost, "/api/v1/auth/refresh", "", false, func(f *fixture) *upstream { return f.auth }, ""},
 		{"LogoutIsPublic", http.MethodPost, "/api/v1/auth/logout", "", false, func(f *fixture) *upstream { return f.auth }, ""},
 		{"LogoutEverywhere", http.MethodDelete, "/api/v1/auth/sessions", "", true, func(f *fixture) *upstream { return f.auth }, userID},
@@ -138,7 +145,6 @@ func TestRoutesToUpstreams(t *testing.T) {
 		{"GetSquad", http.MethodGet, "/api/v1/squads/s1", "", true, func(f *fixture) *upstream { return f.user }, userID},
 		{"UpdateSquad", http.MethodPatch, "/api/v1/squads/s1", `{"name":"Saturday crew"}`, true, func(f *fixture) *upstream { return f.user }, userID},
 		{"ChangeSquadRole", http.MethodPatch, "/api/v1/squads/s1/members/u1", `{"role":"ADMIN"}`, true, func(f *fixture) *upstream { return f.user }, userID},
-		{"UserLookup", http.MethodPost, "/api/v1/users/lookup", `{"phones":["+919876543210"]}`, true, func(f *fixture) *upstream { return f.user }, userID},
 	}
 
 	for _, tt := range tests {
@@ -176,7 +182,7 @@ func TestCreateUserIsBlocked(t *testing.T) {
 	f := newFixture(t)
 
 	for _, path := range []string{"/api/v1/users", "/api/v1/users/"} {
-		resp := f.do(t, http.MethodPost, path, `{"phone":"+919876543210"}`, true)
+		resp := f.do(t, http.MethodPost, path, `{"username":"sam"}`, true)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode, path)
 	}
 
@@ -297,7 +303,7 @@ func TestCORSPreflightFromAllowedOrigin(t *testing.T) {
 
 	assert.Empty(t, f.auth.got, "a preflight never reaches the upstream")
 
-	resp := f.do(t, http.MethodPost, "/api/v1/auth/otp/request", `{"phone":"+919876543210"}`, false)
+	resp := f.do(t, http.MethodPost, "/api/v1/auth/passkeys/login/begin", "", false)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "preflights did not use up the rate limit")
 }
 
@@ -427,8 +433,8 @@ func TestLoginAndSessionLimitsAreSeparate(t *testing.T) {
 		max   int
 		free  []string
 	}{
-		"Login":   {"/api/v1/auth/otp/request", 20, []string{"/api/v1/auth/refresh", "/api/v1/auth/logout"}},
-		"Refresh": {"/api/v1/auth/refresh", 300, []string{"/api/v1/auth/otp/request"}},
+		"Login":   {"/api/v1/auth/passkeys/login/begin", 20, []string{"/api/v1/auth/refresh", "/api/v1/auth/logout"}},
+		"Refresh": {"/api/v1/auth/refresh", 300, []string{"/api/v1/auth/passkeys/login/begin"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -502,19 +508,19 @@ func TestLoginRateLimitHoldsForEverySpelling(t *testing.T) {
 	f := newFixture(t)
 
 	for range 20 {
-		require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/otp/verify", "", false).StatusCode)
+		require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/passkeys/login/finish", "", false).StatusCode)
 	}
 
 	for _, path := range []string{
-		"/api/v1/auth/otp/verify",
-		"/api/v1/auth/otp/verify/",
-		"/API/V1/AUTH/OTP/VERIFY",
-		"/api/v1/auth/otp/verify?x=1",
-		"/api/v1/auth//otp/verify",
-		"/api/v1/auth/%6ftp/verify",
-		"/api/v1/auth/./otp/verify",
-		"/api/v1/auth/refresh/../otp/verify",
-		"/api/v1/auth/refresh%2f..%2fotp/verify",
+		"/api/v1/auth/passkeys/login/finish",
+		"/api/v1/auth/passkeys/login/finish/",
+		"/API/V1/AUTH/PASSKEYS/LOGIN/FINISH",
+		"/api/v1/auth/passkeys/login/finish?x=1",
+		"/api/v1/auth//passkeys/login/finish",
+		"/api/v1/auth/%70asskeys/login/finish",
+		"/api/v1/auth/./passkeys/login/finish",
+		"/api/v1/auth/refresh/../passkeys/login/finish",
+		"/api/v1/auth/refresh%2f..%2fpasskeys/login/finish",
 		"/api/v1/auth/refresh/x",
 		"/api/v1/auth/refresh;x",
 		"/api/v1/auth/logout%20",
@@ -551,5 +557,123 @@ func TestLogoutEverywhereRejectsOtherAuthorizationForms(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, name)
 	}
 
+	assert.Empty(t, f.auth.got)
+}
+
+// signedInPasskeyRoutes are the /auth routes that act on the signed-in user's
+// passkeys.
+var signedInPasskeyRoutes = []struct{ method, path string }{
+	{http.MethodPost, "/api/v1/auth/passkeys/add/begin"},
+	{http.MethodPost, "/api/v1/auth/passkeys/add/finish"},
+	{http.MethodGet, "/api/v1/auth/passkeys"},
+	{http.MethodHead, "/api/v1/auth/passkeys"},
+	{http.MethodDelete, "/api/v1/auth/passkeys/7dc92d84-1950-43d6-b676-debacf84d830"},
+}
+
+func TestPasskeyRoutesNeedAToken(t *testing.T) {
+	for _, r := range signedInPasskeyRoutes {
+		for _, path := range []string{r.path, r.path + "/", strings.ToUpper(r.path)} {
+			f := newFixture(t)
+
+			resp := f.do(t, r.method, path, "", false)
+
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s %s", r.method, path)
+			assert.Empty(t, f.auth.got, "%s %s", r.method, path)
+		}
+	}
+}
+
+// Another spelling of a signed-in or internal route must be matched as that
+// route or refused, never fall through to the public /auth wildcard and arrive
+// at it unchecked.
+func TestPathTricksNeverReachACheckedRoute(t *testing.T) {
+	const (
+		add    = "/api/v1/auth/passkeys/add/begin"
+		revoke = "/internal/v1/users/x/revoke"
+	)
+
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/auth//passkeys"},
+		{http.MethodGet, "/api/v1/auth/passkeys//"},
+		{http.MethodGet, "/api/v1/auth/%70asskeys"},
+		{http.MethodGet, "/api/v1/auth/./passkeys"},
+		{http.MethodPost, "/api/v1/auth//passkeys/add/begin"},
+		{http.MethodPost, "/api/v1/auth/passkeys//add/begin"},
+		{http.MethodPost, "/api/v1//auth/passkeys/add/begin"},
+		{http.MethodPost, "/api/v1/auth/%70asskeys/add/begin"},
+		{http.MethodPost, "/api/v1/auth/passkeys/%61dd/begin"},
+		{http.MethodPost, "/api/v1/auth/passkeys%2fadd%2fbegin"},
+		{http.MethodPost, "/api/v1/auth/x/../passkeys/add/begin"},
+		{http.MethodPost, "/api/v1/auth/%2e/passkeys/add/finish"},
+		{http.MethodPost, strings.ToUpper(add)},
+		{http.MethodDelete, "/api/v1/auth//passkeys/p1"},
+		{http.MethodDelete, "/api/v1/auth/%70asskeys/p1"},
+		{http.MethodDelete, "/api/v1/auth/passkeys%2fp1"},
+		{http.MethodDelete, "/api/v1/auth//sessions"},
+		{http.MethodDelete, "/api/v1/auth/%73essions"},
+		{http.MethodPost, revoke},
+		{http.MethodPost, "/api/v1/auth/..%2f..%2f..%2f" + revoke[1:]},
+		{http.MethodPost, "/api/v1/auth/%2e%2e/%2e%2e/%2e%2e" + revoke},
+		{http.MethodPost, "/api/v1/auth/../../.." + revoke},
+		{http.MethodGet, "/internal/v1/usernames/sam"},
+		{http.MethodGet, "/api/v1/users/..%2f..%2f..%2finternal/v1/usernames/sam"},
+		{http.MethodGet, "/api/v1/users/%2e%2e/%2e%2e/%2e%2e/internal/v1/usernames/sam"},
+	} {
+		f := newFixture(t)
+
+		resp := f.do(t, r.method, r.path, "", false)
+
+		assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest, "%s %s", r.method, r.path)
+
+		for _, u := range []*upstream{f.auth, f.user, f.event, f.venue} {
+			assert.Empty(t, u.got, "%s %s: %s must not see it", r.method, r.path, u.name)
+		}
+	}
+}
+
+func TestCreateUserStaysBlockedForEverySpelling(t *testing.T) {
+	f := newFixture(t)
+
+	for _, path := range []string{
+		"/API/V1/USERS", "/api/v1/users//", "/api/v1//users", "/api/v1/%75sers",
+		"/api/v1/users/.", "/api/v1/users/%2e", "/api/v1/users/me/..", "/api/v1/users%2f",
+	} {
+		resp := f.do(t, http.MethodPost, path, `{"username":"sam"}`, true)
+		assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest, path)
+	}
+
+	assert.Empty(t, f.user.got)
+}
+
+func TestPasskeyTokenRoutesShareTheLoginLimit(t *testing.T) {
+	f := newFixture(t)
+
+	for range 20 {
+		require.Equal(t, http.StatusOK, f.do(t, http.MethodPost, "/api/v1/auth/passkeys/add/begin", "", true).StatusCode)
+	}
+
+	for _, r := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/auth/passkeys/add/finish"},
+		{http.MethodDelete, "/api/v1/auth/passkeys/p1"},
+		{http.MethodPost, "/api/v1/auth/passkeys/login/begin"},
+	} {
+		assert.Equal(t, http.StatusTooManyRequests, f.do(t, r.method, r.path, "", true).StatusCode, r.path)
+	}
+
+	assert.Equal(t, http.StatusOK, f.do(t, http.MethodGet, "/api/v1/auth/passkeys", "", true).StatusCode, "listing takes no token, so it has no limit")
+}
+
+func TestCORSPreflightAllowsRemovingAPasskey(t *testing.T) {
+	f := newFixtureWithOrigins(t, []string{webOrigin})
+	req := httptest.NewRequest(http.MethodOptions, "/api/v1/auth/passkeys/p1", nil)
+	req.Header.Set("Origin", webOrigin)
+	req.Header.Set("Access-Control-Request-Method", http.MethodDelete)
+	req.Header.Set("Access-Control-Request-Headers", "authorization, x-add-passkey-token")
+
+	resp, err := f.app.Test(req)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Contains(t, resp.Header.Get("Access-Control-Allow-Headers"), api.AddPasskeyTokenHeader)
 	assert.Empty(t, f.auth.got)
 }

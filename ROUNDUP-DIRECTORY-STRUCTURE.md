@@ -23,10 +23,10 @@ roundup/
 │   ├── domainerr/                        # wrap a service's sentinel errors with context, errors.Is still matches
 │   ├── env/                              # .env.<APP_ENV> loading + typed getters
 │   ├── logger/                           # zap logger factory
-│   ├── middleware/                       # RequestID, Metrics, Logging, Recover, UserID (Fiber)
+│   ├── middleware/                       # RequestID, Metrics, Logging, Recover, UserID, InternalCaller (Fiber)
 │   ├── pagination/                       # cursor pagination
-│   ├── phone/                            # phone number normalisation
 │   ├── postgres/                         # pool setup + Postgres error helpers; metrics.go: pool metrics collector
+│   ├── profile/                          # name and username rules
 │   ├── response/                         # JSON response envelope
 │   ├── server/                           # Run: health/ready probes, /metrics, graceful shutdown
 │   ├── serviceclient/                    # HTTP client for service-to-service calls
@@ -128,13 +128,18 @@ Only the parts that differ from the template are listed. Built services are docu
 internal/
 ├── config/config.go                     # upstream URLs, JWT_PUBLIC_KEYS, timeout, CORS origins
 ├── proxy/proxy.go                       # forward to an upstream (path, query, X-Request-Id)
-├── middleware/identity.go               # StripIdentity + RequireAuth (Ed25519, sets X-User-ID)
+├── middleware/identity.go               # StripIdentity (X-User-ID, X-Internal-Caller) + RequireAuth (Ed25519)
 └── transport/http/router.go             # public vs protected routes → upstream per prefix; only /api/v1 is mounted
 ```
 
 ### auth-service, user-service, event-service, venue-service (built)
 
 See each service's `ARCHITECTURE.md`.
+
+```
+auth-service/internal/adapters/webauthn/   # passkey verification (go-webauthn)
+user-service/internal/adapters/auth/       # auth-service client: revoke logins on account deletion
+```
 
 ### billing-service (next)
 

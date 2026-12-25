@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,4 +101,45 @@ func TestStripIdentityOnPublicRoutes(t *testing.T) {
 
 	assert.Equal(t, 200, code)
 	assert.Empty(t, body, "a client-sent X-User-ID must never pass through")
+}
+
+// Only a service calling another directly may name itself as an internal
+// caller, so no spelling of the header may survive the gateway.
+func TestStripIdentityRemovesInternalCaller(t *testing.T) {
+	app := fiber.New()
+	app.Use(StripIdentity())
+	app.Get("/", func(c fiber.Ctx) error {
+		var left []string
+
+		for key := range c.Request().Header.All() {
+			if strings.EqualFold(string(key), sharedmw.InternalCallerHeader) || strings.EqualFold(string(key), sharedmw.UserIDHeader) {
+				left = append(left, string(key))
+			}
+		}
+
+		return c.SendString(strings.Join(left, ","))
+	})
+
+	for name, keys := range map[string][]string{
+		"Canonical": {sharedmw.InternalCallerHeader},
+		"Lowercase": {"x-internal-caller"},
+		"Uppercase": {"X-INTERNAL-CALLER"},
+		"MixedCase": {"x-InTeRnAl-CaLlEr"},
+		"Repeated":  {sharedmw.InternalCallerHeader, "x-internal-caller", sharedmw.InternalCallerHeader},
+		"BothKinds": {"x-user-id", "X-USER-ID", "x-internal-caller"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		for _, key := range keys {
+			// Set the map directly so net/http does not tidy the spelling.
+			req.Header[key] = append(req.Header[key], "auth-service")
+		}
+
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		assert.Empty(t, string(body), name)
+	}
 }

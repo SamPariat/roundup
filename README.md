@@ -62,7 +62,8 @@ flowchart LR
     venue --> venuedb[("venues db")]:::db
     venue --> places{{"Google Places<br/>API (New)"}}:::external
 
-    auth -. "create user" .-> user
+    auth -. "create and read user" .-> user
+    user -. "revoke logins" .-> auth
     event -. "members" .-> user
     event -. "place details, visits" .-> venue
     venue -. "members" .-> user
@@ -115,7 +116,7 @@ stateDiagram-v2
 | **Services** | Go 1.27, Fiber v3 | |
 | **Data** | PostgreSQL 18 (one per service), sqlc + pgx, goose migrations | |
 | **Cache** | In-process memory cache in venue-service (venue search and details) | |
-| **Auth** | Custom phone OTP + Ed25519 JWTs | an SMS provider for production |
+| **Auth** | Custom passkey (WebAuthn) login + Ed25519 JWTs | |
 | **Permissions** | Casbin, from a `policy.csv` per service | |
 | **Places** | Google Places API (New) | |
 | **Client** | React Native + Expo, web and native side by side (`roundup-ui`) | |
@@ -188,7 +189,7 @@ Deployed containers don't use env files (they are excluded from images by `.dock
 
 ### 3. Fill in environment variables
 
-Open each `services/*/.env.beta` file and fill in the required values. See [Environment variables](#environment-variables) below for what you need.
+Run `make jwt-keys`, then open each `services/*/.env.beta` file and fill in the required values. See [Environment variables](#environment-variables) below for what you need.
 
 ### 4. Start the databases
 
@@ -200,6 +201,8 @@ docker compose ps   # every container should show as healthy
 Starts one Postgres per service (auth, user, event, venue). The Go services are not started by this.
 
 ### 5. Run migrations
+
+All migrations were rewritten when passkeys replaced phone login. A database migrated before that must be reset (which deletes its data): goose tracks version numbers, so it would silently skip the new files.
 
 Each migrate target takes the database's DSN:
 
@@ -232,23 +235,25 @@ curl http://localhost:8080/ready
 All third-party services have free sandbox or test modes. No real money changes hands during development.
 
 <details>
-<summary><b>Auth: custom phone OTP + JWT</b></summary>
+<summary><b>Auth: passkeys + JWT</b></summary>
 
 <br>
 
-No Firebase Auth. auth-service sends a one-time code by SMS and issues its own tokens: a 5-minute access JWT signed with **Ed25519**, and a 30-day refresh token that rotates on every use. A session ends 90 days after login, however often it was refreshed. `DELETE /api/v1/auth/sessions` logs a user out everywhere. In beta, codes are written to auth-service's log instead of sent, and `OTP_DEV_CODE` is also accepted (auth-service refuses to start if it is set with `APP_ENV=prod`).
+No passwords, no SMS and no Firebase Auth. People sign up with a name, a unique username and a passkey, and log in with the passkey alone. A recovery code, shown once, is the only way back in without one. auth-service issues its own tokens: a 5-minute access JWT signed with **Ed25519**, and a 30-day refresh token that rotates on every use. A session ends 90 days after login, however often it was refreshed. `DELETE /api/v1/auth/sessions` logs a user out everywhere.
 
 ```bash
 make setup      # creates services/*/.env.beta
 make jwt-keys   # private key → auth-service/.env.beta, public key → gateway/.env.beta
 ```
 
-Run `make jwt-keys` after pulling. The gateway now reads `JWT_PUBLIC_KEYS`, and the command writes it from your existing private key. Also set `ACCESS_TOKEN_TTL="5m"` in auth-service's `.env.beta` if it still says `15m`. On Render, add `GATEWAY__JWT_PUBLIC_KEYS` by hand before deploying: a Blueprint asks for secrets only when it is created.
+If your `.env.beta` files predate passkeys, add `WEBAUTHN_RP_ID` and `WEBAUTHN_ORIGINS` to auth-service's and `AUTH_SERVICE_URL="http://localhost:3001"` to user-service's, and set `ACCESS_TOKEN_TTL="5m"` if it still says `15m`. On Render, add `AUTH__WEBAUTHN_RP_ID`, `AUTH__WEBAUTHN_ORIGINS` and `GATEWAY__JWT_PUBLIC_KEYS` by hand before deploying: a Blueprint asks for secrets only when it is created.
 
 ```env
 # services/auth-service/.env.beta
 JWT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n…"   # written by make jwt-keys
-OTP_DEV_CODE="123456"
+# Passkeys are bound to this domain; the origins are the web pages (and Android apps) allowed to use them.
+WEBAUTHN_RP_ID="localhost"
+WEBAUTHN_ORIGINS="http://localhost:8081"
 ```
 
 Only auth-service holds the private key; the gateway verifies tokens with the public keys in `JWT_PUBLIC_KEYS` and can't mint them. Use a separate keypair per environment.
@@ -370,8 +375,8 @@ Or use the Makefile shortcuts: `make auth-run`, `make user-run`, `make event-run
 | Status | Service | Port | What it does |
 | --- | --- | --- | --- |
 | Live | gateway | 8080 | Routes `/api/v1`, verifies access tokens, rate-limits the auth routes |
-| Live | auth-service | 3001 | Phone OTP sign-in, Ed25519 access and refresh tokens |
-| Live | user-service | 3002 | Profiles, squads and members, device tokens |
+| Live | auth-service | 3001 | Passkey signup and login, account recovery, Ed25519 access and refresh tokens |
+| Live | user-service | 3002 | Profiles and usernames, squads and members, device tokens |
 | Live | event-service | 3003 | Events, RSVPs, place suggestions, open votes |
 | Live | venue-service | 3006 | Places API (New) search and details with an in-memory cache; favorites and squad history |
 | Next | scheduler-service | 3005 | Runs scheduled jobs, such as closing voting at its deadline |
@@ -385,7 +390,7 @@ Every HTTP route is versioned under `/api/v1` (e.g. `/api/v1/users/me`). Postgre
 
 ### API docs
 
-Every route is described in one OpenAPI 3 document, [`shared/api/openapi.yaml`](shared/api/openapi.yaml). With the services running (`make services-up`), Swagger UI is at **http://localhost:8080/docs**: use "Authorize" with an `accessToken` from `/auth/otp/verify` to try the protected routes. The gateway serves it only when `DOCS_ENABLED=true`, as in `.env.beta`; prod leaves it off.
+Every route is described in one OpenAPI 3 document, [`shared/api/openapi.yaml`](shared/api/openapi.yaml). With the services running (`make services-up`), Swagger UI is at **http://localhost:8080/docs**: use "Authorize" with an `accessToken` to try the protected routes. Getting one needs a passkey, so sign up from the web client (or a browser with a virtual authenticator). The gateway serves it only when `DOCS_ENABLED=true`, as in `.env.beta`; prod leaves it off.
 
 Each service's `TestRoutesAreDocumented` compares its router with the spec, so adding, removing or renaming a route fails CI until `openapi.yaml` is updated to match.
 
@@ -407,7 +412,7 @@ GET /api/v1/squads?limit=25&cursor=eyJj...  → { "squads": [...7],  "nextCursor
 - **`limit`:** 1–100, default 25. Outside that range is a 400. Search has no `limit`: Google fixes its page at 20, up to 60 results per search.
 - **`cursor`:** opaque. Send the previous page's `nextCursor` back exactly as received, and stop when it is `null`. A cursor the API did not issue is a 400.
 - **Why a cursor, not page numbers:** pages continue from the last row's sort key (keyset paging), not from an offset. Rows added while someone scrolls don't shift later pages, so nothing is skipped or shown twice.
-- **Bounded lists are not paged:** squad members (at most 50) and contact lookup (at most 500 numbers per request).
+- **Bounded lists are not paged:** squad members (at most 50) and a user's passkeys.
 - **For service code:** the helper is [`shared/pagination`](shared/pagination/pagination.go). Repositories fetch `limit + 1` rows to know whether another page exists.
 
 <p align="center"><img src="assets/brand/divider.svg" width="100%" alt=""></p>
@@ -456,7 +461,7 @@ git push origin feat/billing-service/debt-simplification
 
 ```
 feat(billing): implement min-cash-flow debt graph
-fix(auth): reject expired OTP codes
+fix(auth): reject expired challenges
 chore(infra): add postgres-event to docker compose
 test(event): add state machine transition unit tests
 refactor(venue): extract places client into adapter
@@ -500,7 +505,7 @@ One-time setup:
 
 Deploys: merge to main, CI passes, `deploy.yml` runs goose migrations on Supabase, then calls the deploy hook for that commit.
 
-Logs and metrics are in the Render dashboard. A Pro workspace keeps 14 days of logs, adds HTTP request logs, and graphs CPU, memory, request counts and p50 to p99 latency. In beta, auth-service prints OTP codes to the logs instead of sending an SMS: read them there.
+Logs and metrics are in the Render dashboard. A Pro workspace keeps 14 days of logs, adds HTTP request logs, and graphs CPU, memory, request counts and p50 to p99 latency. `WEBAUTHN_RP_ID` is the static site's domain. Moving to another domain breaks every existing passkey, so buy the domain before the first real user.
 
 Cost is about $57/month: Render's Pro workspace ($25) and Starter backend ($7), plus Supabase Pro ($25, whose compute credit covers the one Micro project; daily backups, no pausing). The static site adds only bandwidth.
 

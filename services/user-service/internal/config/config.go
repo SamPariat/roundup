@@ -23,6 +23,10 @@ type Config struct {
 	// PostgresDSN is the full Postgres connection string. Required.
 	PostgresDSN string
 
+	// AuthServiceURL is auth-service's base URL, called to revoke a deleted
+	// account's logins. Required.
+	AuthServiceURL string
+
 	// LogLevel controls zap verbosity: debug, info, warn, or error. Defaults to info.
 	LogLevel string
 }
@@ -35,10 +39,11 @@ func Load() *Config {
 	appEnv := env.Load()
 
 	return &Config{
-		Env:         appEnv,
-		Port:        env.Get(env.KeyPort, api.UserPort),
-		Host:        env.Get(env.KeyHost, ""),
-		PostgresDSN: env.Require(env.KeyPostgresDSN),
-		LogLevel:    env.Get(env.KeyLogLevel, env.DefaultLogLevel),
+		Env:            appEnv,
+		AuthServiceURL: env.Require("AUTH_SERVICE_URL"),
+		Port:           env.Get(env.KeyPort, api.UserPort),
+		Host:           env.Get(env.KeyHost, ""),
+		PostgresDSN:    env.Require(env.KeyPostgresDSN),
+		LogLevel:       env.Get(env.KeyLogLevel, env.DefaultLogLevel),
 	}
 }

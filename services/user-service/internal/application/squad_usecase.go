@@ -7,7 +7,7 @@ import (
 	"github.com/SamPariat/roundup/services/user-service/internal/domain"
 	"github.com/SamPariat/roundup/shared/domainerr"
 	"github.com/SamPariat/roundup/shared/pagination"
-	"github.com/SamPariat/roundup/shared/phone"
+	"github.com/SamPariat/roundup/shared/profile"
 )
 
 // SquadUseCase handles creating squads and managing who is in them.
@@ -97,10 +97,10 @@ func (u *SquadUseCase) Update(ctx context.Context, cmd domain.UpdateSquadCommand
 	return u.squads.Update(ctx, cmd)
 }
 
-// AddMember adds the Roundup user with cmd.Phone to the squad. Returns
+// AddMember adds the Roundup user with cmd.Username to the squad. Returns
 // domain.ErrSquadNotFound if the actor is not a member, domain.ErrForbidden if
-// the policy does not let their role add people, domain.ErrInvalidPhone or
-// domain.ErrUserNotFound for a bad or unknown number, and
+// the policy does not let their role add people, domain.ErrInvalidUsername or
+// domain.ErrUserNotFound for a bad or unknown username, and
 // domain.ErrAlreadyMember or domain.ErrSquadFull from the repository.
 func (u *SquadUseCase) AddMember(ctx context.Context, cmd domain.AddMemberCommand) (*domain.SquadMember, error) {
 	actor, err := u.squads.GetMember(ctx, cmd.SquadID, cmd.ActorID)
@@ -112,11 +112,12 @@ func (u *SquadUseCase) AddMember(ctx context.Context, cmd domain.AddMemberComman
 		return nil, err
 	}
 
-	if !phone.IsValid(cmd.Phone) {
-		return nil, domain.ErrInvalidPhone
+	username, err := profile.Username(cmd.Username)
+	if err != nil {
+		return nil, err
 	}
 
-	user, err := u.users.GetByPhone(ctx, cmd.Phone)
+	user, err := u.users.GetByUsername(ctx, username)
 	if err != nil {
 		return nil, err
 	}

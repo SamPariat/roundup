@@ -29,7 +29,7 @@ type Config struct {
 	PostgresDSN string
 
 	// UserServiceURL is user-service's base URL, called directly (not via the
-	// gateway) to find or create users at login. Required.
+	// gateway) to create users at signup and read their profiles. Required.
 	UserServiceURL string
 
 	// JWTPrivateKey signs access tokens. Parsed from the PEM in
@@ -46,9 +46,14 @@ type Config struct {
 	// was refreshed. Defaults to 2160h (90 days).
 	SessionMaxAge time.Duration
 
-	// OTPDevCode, when set, is accepted as a valid code for any phone.
-	// Only allowed when Env is beta; Load panics if it is set in prod.
-	OTPDevCode string
+	// WebAuthnRPID is the domain passkeys belong to, e.g. "localhost" or
+	// "roundup.example". Changing it invalidates every passkey. Required.
+	WebAuthnRPID string
+
+	// WebAuthnOrigins are where passkey responses may come from: web origins
+	// and "android:apk-key-hash:..." app origins, from the comma-separated
+	// WEBAUTHN_ORIGINS. Required.
+	WebAuthnOrigins []string
 
 	// CookieSecure sets the Secure attribute of the web refresh cookie. True
 	// unless AUTH_COOKIE_SECURE is exactly "false", which is only for plain-http
@@ -81,14 +86,14 @@ func Load() *Config {
 		AccessTokenTTL:  env.Duration("ACCESS_TOKEN_TTL", "5m"),
 		RefreshTokenTTL: env.Duration("REFRESH_TOKEN_TTL", "720h"),
 		SessionMaxAge:   env.Duration("SESSION_MAX_AGE", "2160h"),
-		OTPDevCode:      env.Get("OTP_DEV_CODE", ""),
+		WebAuthnRPID:    env.Require("WEBAUTHN_RP_ID"),
+		WebAuthnOrigins: env.List("WEBAUTHN_ORIGINS"),
 		CookieSecure:    env.Get("AUTH_COOKIE_SECURE", "") != "false",
 		LogLevel:        env.Get(env.KeyLogLevel, env.DefaultLogLevel),
 	}
 
-	// A fixed code that logs anyone in must never reach production.
-	if cfg.Env == env.Prod && cfg.OTPDevCode != "" {
-		panic("OTP_DEV_CODE must not be set when APP_ENV=prod")
+	if len(cfg.WebAuthnOrigins) == 0 {
+		panic("required environment variable WEBAUTHN_ORIGINS has no origin")
 	}
 
 	return cfg

@@ -86,7 +86,7 @@ type SquadMember struct {
 	// UserID is the member's user ID.
 	UserID string
 
-	// Name is the member's profile name, or empty if unset.
+	// Name is the member's profile name.
 	Name string
 
 	// AvatarURL is the member's profile picture, or empty if unset.
@@ -151,8 +151,8 @@ type AddMemberCommand struct {
 	// ActorID is the member doing the adding.
 	ActorID string
 
-	// Phone is the E.164 phone number of the Roundup user to add.
-	Phone string
+	// Username is the username of the Roundup user to add.
+	Username string
 }
 
 // UpdateSquadCommand carries the changes to a squad's name and picture. A nil

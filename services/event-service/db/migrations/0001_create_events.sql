@@ -25,11 +25,12 @@ CREATE TABLE IF NOT EXISTS events
     CONSTRAINT chk_events_deadline CHECK (voting_deadline <= starts_at)
 );
 
--- A squad's list: open events by start time, then closed ones.
+-- A squad's event list: open events by start time, then closed ones.
 CREATE INDEX IF NOT EXISTS idx_events_squad ON events (squad_id, starts_at DESC, id);
 
--- The confirm-due and close-due sweeps.
+-- The confirm-due sweep: events in voting past their deadline.
 CREATE INDEX IF NOT EXISTS idx_events_status_deadline ON events (status, voting_deadline);
+-- The close-due sweep: confirmed or active events that started long enough ago.
 CREATE INDEX IF NOT EXISTS idx_events_status_starts ON events (status, starts_at);
 
 -- +goose Down

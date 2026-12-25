@@ -2,19 +2,16 @@ package domain
 
 import "time"
 
-// MaxLookupPhones caps how many phone numbers one contact lookup may send.
-const MaxLookupPhones = 500
-
 // User is a Roundup user's profile. Login credentials live in auth-service;
 // both services share the same ID.
 type User struct {
 	// ID is the user's UUID, shared with auth-service.
 	ID string
 
-	// Phone is the user's phone number in E.164 format (e.g. +919876543210).
-	Phone string
+	// Username is unique and lowercase. Others add the user to squads by it.
+	Username string
 
-	// Name is empty until the user completes profile setup.
+	// Name is the display name.
 	Name string
 
 	// AvatarURL is empty until the user uploads an avatar.
@@ -25,6 +22,18 @@ type User struct {
 
 	// UpdatedAt is the UTC timestamp of the last profile change.
 	UpdatedAt time.Time
+}
+
+// CreateUserCommand carries the data needed to create a user.
+type CreateUserCommand struct {
+	// ID is the user's UUID, chosen by auth-service.
+	ID string
+
+	// Username is the wanted username.
+	Username string
+
+	// Name is the display name.
+	Name string
 }
 
 // UpdateProfileCommand carries a partial profile update. Nil fields are left unchanged.

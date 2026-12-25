@@ -25,6 +25,16 @@ type Squad struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type SquadInvite struct {
+	ID        uuid.UUID          `json:"id"`
+	SquadID   uuid.UUID          `json:"squad_id"`
+	TokenHash []byte             `json:"token_hash"`
+	CreatedBy uuid.UUID          `json:"created_by"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type SquadMember struct {
 	SquadID  uuid.UUID          `json:"squad_id"`
 	UserID   uuid.UUID          `json:"user_id"`
@@ -34,8 +44,8 @@ type SquadMember struct {
 
 type User struct {
 	ID        uuid.UUID          `json:"id"`
-	Phone     string             `json:"phone"`
-	Name      *string            `json:"name"`
+	Username  string             `json:"username"`
+	Name      string             `json:"name"`
 	AvatarUrl *string            `json:"avatar_url"`
 	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`

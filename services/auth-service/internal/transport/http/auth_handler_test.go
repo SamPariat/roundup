@@ -14,6 +14,7 @@ import (
 	"github.com/SamPariat/roundup/services/auth-service/internal/application"
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain"
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain/domaintest"
+	"github.com/SamPariat/roundup/shared/serviceclient"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,7 @@ type call struct {
 	web        bool
 	cookie     string
 	userID     string // X-User-ID, set by the gateway
+	header     map[string]string
 }
 
 func send(t *testing.T, h *AuthHandler, in call) *http.Response {
@@ -47,6 +49,10 @@ func send(t *testing.T, h *AuthHandler, in call) *http.Response {
 
 	if in.userID != "" {
 		req.Header.Set("X-User-ID", in.userID)
+	}
+
+	for k, v := range in.header {
+		req.Header.Set(k, v)
 	}
 
 	resp, err := app.Test(req)
@@ -90,114 +96,134 @@ func newApp(h *AuthHandler) *fiber.App {
 	return app
 }
 
-// newTestHandler builds the handler on the real OTP and token use cases, over
-// the in-memory fakes, the same way cmd/main.go wires the Postgres adapters.
-func newTestHandler(t *testing.T, secure bool) (*AuthHandler, *application.OTPUseCase, *domaintest.OTPSender) {
+// testAuth is the handler on the real use cases over the in-memory fakes, the
+// same way cmd/main.go wires the Postgres adapters.
+type testAuth struct {
+	*AuthHandler
+
+	accounts *domaintest.Accounts
+	users    *domaintest.UserDirectory
+}
+
+func newTestHandler(t *testing.T, secure bool) *testAuth {
 	t.Helper()
 
 	_, priv := domaintest.NewKeys(t)
-	sender := domaintest.NewOTPSender()
-	sessions := domaintest.NewSessionRepo(&domaintest.Clock{T: time.Now()})
+	clock := &domaintest.Clock{T: time.Now()}
+	sessions := domaintest.NewSessionRepo(clock)
+	accounts := domaintest.NewAccounts(clock, sessions)
+	users := domaintest.NewUserDirectory()
 	issuer := application.NewTokenIssuer(priv, 5*time.Minute, 720*time.Hour, 2160*time.Hour)
-	otp := application.NewOTPUseCase(
-		&domaintest.OTPRepo{Clock: domaintest.NewClock()},
-		sender,
-		&domaintest.UserDirectory{Created: true},
-		sessions,
-		issuer,
-		"",
-	)
+	passkeys := application.NewPasskeyUseCase(accounts, accounts, users, &domaintest.Passkeys{}, issuer)
 
-	return NewAuthHandler(otp, application.NewTokenUseCase(sessions, issuer), secure), otp, sender
+	return &testAuth{
+		AuthHandler: NewAuthHandler(passkeys, application.NewTokenUseCase(sessions, issuer), secure),
+		accounts:    accounts,
+		users:       users,
+	}
 }
 
 const (
-	verifyPath  = "/api/v1/auth/otp/verify"
-	refreshPath = "/api/v1/auth/refresh"
-	logoutPath  = "/api/v1/auth/logout"
-	sessionPath = "/api/v1/auth/sessions"
+	registerBeginPath  = "/api/v1/auth/passkeys/register/begin"
+	registerFinishPath = "/api/v1/auth/passkeys/register/finish"
+	loginBeginPath     = "/api/v1/auth/passkeys/login/begin"
+	loginFinishPath    = "/api/v1/auth/passkeys/login/finish"
+	recoveryBeginPath  = "/api/v1/auth/recovery/begin"
+	addBeginPath       = "/api/v1/auth/passkeys/add/begin"
+	addFinishPath      = "/api/v1/auth/passkeys/add/finish"
+	passkeysPath       = "/api/v1/auth/passkeys"
+	refreshPath        = "/api/v1/auth/refresh"
+	logoutPath         = "/api/v1/auth/logout"
+	sessionPath        = "/api/v1/auth/sessions"
 )
 
-// verifyBody requests a code for domaintest.Phone and returns the verify body
-// that sends it back.
-func verifyBody(t *testing.T, otp *application.OTPUseCase, sender *domaintest.OTPSender) string {
-	t.Helper()
-
-	require.NoError(t, otp.Request(t.Context(), domaintest.Phone))
-
-	return `{"phone":"` + domaintest.Phone + `","code":"` + sender.Sent[domaintest.Phone] + `"}`
+// account is what a signed-up native client holds.
+type account struct {
+	UserID       string `json:"userID"`
+	RefreshToken string `json:"refreshToken"`
+	RecoveryCode string `json:"recoveryCode"`
 }
 
-// login signs in as a native client and returns the refresh token it got.
-func login(t *testing.T, h *AuthHandler, otp *application.OTPUseCase, sender *domaintest.OTPSender) string {
+// data decodes the data of a success envelope into out.
+func data(t *testing.T, resp *http.Response, out any) {
 	t.Helper()
 
-	resp := send(t, h, call{path: verifyPath, body: verifyBody(t, otp, sender)})
+	require.NoError(t, serviceclient.DecodeData(resp.Body, out))
+}
+
+// begin calls a begin route and returns its challenge token.
+func begin(t *testing.T, h *testAuth, in call) string {
+	t.Helper()
+
+	resp := send(t, h.AuthHandler, in)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	_, refresh, _ := tokens(t, resp)
-	require.NotEmpty(t, refresh)
+	var challenge struct {
+		ChallengeToken string         `json:"challengeToken"`
+		Options        map[string]any `json:"options"`
+	}
 
-	return refresh
+	data(t, resp, &challenge)
+	require.NotEmpty(t, challenge.ChallengeToken)
+	require.Contains(t, challenge.Options, "publicKey")
+
+	return challenge.ChallengeToken
+}
+
+// finishBody is the body of a finish route.
+func finishBody(t *testing.T, challengeToken string, credential domaintest.Response) string {
+	t.Helper()
+
+	body, err := json.Marshal(map[string]any{"challengeToken": challengeToken, "credential": credential.JSON()})
+	require.NoError(t, err)
+
+	return string(body)
+}
+
+func signupBody(t *testing.T, h *testAuth, username, credentialID string) string {
+	t.Helper()
+
+	token := begin(t, h, call{path: registerBeginPath, body: `{"name":"Asha","username":"` + username + `"}`})
+
+	return finishBody(t, token, domaintest.Response{ID: credentialID})
+}
+
+// signUp creates the account "asha" with the passkey "phone".
+func signUp(t *testing.T, h *testAuth) account {
+	t.Helper()
+
+	resp := send(t, h.AuthHandler, call{path: registerFinishPath, body: signupBody(t, h, "asha", "phone")})
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
+	var got account
+	data(t, resp, &got)
+	require.NotEmpty(t, got.RefreshToken)
+
+	return got
+}
+
+func loginBody(t *testing.T, h *testAuth, userID, credentialID string) string {
+	t.Helper()
+
+	token := begin(t, h, call{path: loginBeginPath})
+
+	return finishBody(t, token, domaintest.Response{ID: credentialID, UserID: userID})
+}
+
+// login signs up a new native client and returns its refresh token.
+func login(t *testing.T, h *testAuth) string {
+	t.Helper()
+
+	return signUp(t, h).RefreshToken
 }
 
 func refreshBody(token string) string { return `{"refreshToken":"` + token + `"}` }
 
-func TestVerifyNativeGetsTokenInBodyAndNoCookie(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-
-	resp := send(t, h, call{path: verifyPath, body: verifyBody(t, otp, sender)})
-
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	access, refresh, _ := tokens(t, resp)
-	assert.NotEmpty(t, access)
-	assert.NotEmpty(t, refresh)
-	assert.Nil(t, refreshCookieOf(t, resp))
-}
-
-func TestVerifyWebGetsCookieAndNoTokenInBody(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-
-	resp := send(t, h, call{path: verifyPath, body: verifyBody(t, otp, sender), web: true})
-
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	var body struct {
-		Data map[string]any `json:"data"`
-	}
-
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.NotContains(t, body.Data, "refreshToken")
-	assert.NotEmpty(t, body.Data["accessToken"])
-	assert.Equal(t, true, body.Data["isNewUser"])
-
-	expiresAt, err := time.Parse(time.RFC3339, body.Data["refreshTokenExpiresAt"].(string))
-	require.NoError(t, err)
-
-	cookie := refreshCookieOf(t, resp)
-	require.NotNil(t, cookie)
-	assert.NotEmpty(t, cookie.Value)
-	assert.Equal(t, "/api/v1/auth", cookie.Path)
-	assert.True(t, cookie.HttpOnly)
-	assert.True(t, cookie.Secure)
-	assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
-	assert.WithinDuration(t, expiresAt, cookie.Expires, time.Second, "expires with the refresh token")
-}
-
-func TestWebCookieIsNotSecureWhenConfiguredOff(t *testing.T) {
-	h, otp, sender := newTestHandler(t, false)
-
-	cookie := refreshCookieOf(t, send(t, h, call{path: verifyPath, body: verifyBody(t, otp, sender), web: true}))
-
-	require.NotNil(t, cookie)
-	assert.False(t, cookie.Secure)
-}
-
 func TestRefreshNativeUsesBodyAndReturnsTokenInBody(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	token := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	token := login(t, h)
 
-	resp := send(t, h, call{path: refreshPath, body: refreshBody(token)})
+	resp := send(t, h.AuthHandler, call{path: refreshPath, body: refreshBody(token)})
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	_, refresh, _ := tokens(t, resp)
@@ -207,10 +233,10 @@ func TestRefreshNativeUsesBodyAndReturnsTokenInBody(t *testing.T) {
 }
 
 func TestRefreshWebReadsCookieAndRotatesIt(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	token := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	token := login(t, h)
 
-	resp := send(t, h, call{path: refreshPath, web: true, cookie: token})
+	resp := send(t, h.AuthHandler, call{path: refreshPath, web: true, cookie: token})
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -227,10 +253,10 @@ func TestRefreshWebReadsCookieAndRotatesIt(t *testing.T) {
 }
 
 func TestRefreshBodyTokenWinsOverCookie(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	token := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	token := login(t, h)
 
-	resp := send(t, h, call{path: refreshPath, body: refreshBody(token), web: true, cookie: "stale"})
+	resp := send(t, h.AuthHandler, call{path: refreshPath, body: refreshBody(token), web: true, cookie: "stale"})
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "the stale cookie would have been a 401")
 }
@@ -247,9 +273,9 @@ func TestRefreshWithoutAnyTokenIsBadRequest(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, _, _ := newTestHandler(t, true)
+			h := newTestHandler(t, true)
 
-			resp := send(t, h, tt.in)
+			resp := send(t, h.AuthHandler, tt.in)
 
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -257,51 +283,51 @@ func TestRefreshWithoutAnyTokenIsBadRequest(t *testing.T) {
 }
 
 func TestRefreshWithBadCookieIsUnauthorized(t *testing.T) {
-	h, _, _ := newTestHandler(t, true)
+	h := newTestHandler(t, true)
 
-	resp := send(t, h, call{path: refreshPath, web: true, cookie: "stale"})
+	resp := send(t, h.AuthHandler, call{path: refreshPath, web: true, cookie: "stale"})
 
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
 
 func TestLogoutWebClearsCookieOnSuccess(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	token := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	token := login(t, h)
 
-	resp := send(t, h, call{path: logoutPath, web: true, cookie: token})
+	resp := send(t, h.AuthHandler, call{path: logoutPath, web: true, cookie: token})
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assertCookieCleared(t, resp)
-	assertLoggedOut(t, h, token)
+	assertLoggedOut(t, h.AuthHandler, token)
 }
 
 func TestLogoutWebClearsCookieOnUnauthorized(t *testing.T) {
-	h, _, _ := newTestHandler(t, true)
+	h := newTestHandler(t, true)
 
-	resp := send(t, h, call{path: logoutPath, web: true, cookie: "stale"})
+	resp := send(t, h.AuthHandler, call{path: logoutPath, web: true, cookie: "stale"})
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assertCookieCleared(t, resp)
 }
 
 func TestLogoutWebClearsCookieWhenNothingWasSent(t *testing.T) {
-	h, _, _ := newTestHandler(t, true)
+	h := newTestHandler(t, true)
 
-	resp := send(t, h, call{path: logoutPath, web: true})
+	resp := send(t, h.AuthHandler, call{path: logoutPath, web: true})
 
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assertCookieCleared(t, resp)
 }
 
 func TestLogoutNativeUsesBodyAndSetsNoCookie(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	token := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	token := login(t, h)
 
-	resp := send(t, h, call{path: logoutPath, body: refreshBody(token)})
+	resp := send(t, h.AuthHandler, call{path: logoutPath, body: refreshBody(token)})
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Nil(t, refreshCookieOf(t, resp))
-	assertLoggedOut(t, h, token)
+	assertLoggedOut(t, h.AuthHandler, token)
 }
 
 func logoutAll(web bool, userID string) call {
@@ -309,39 +335,43 @@ func logoutAll(web bool, userID string) call {
 }
 
 func TestLogoutAllEndsEverySession(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	first := login(t, h, otp, sender)
-	second := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	user := signUp(t, h)
+	first := user.RefreshToken
 
-	resp := send(t, h, logoutAll(false, domaintest.UserID))
+	resp := send(t, h.AuthHandler, call{path: loginFinishPath, body: loginBody(t, h, user.UserID, "phone")})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_, second, _ := tokens(t, resp)
+
+	resp = send(t, h.AuthHandler, logoutAll(false, user.UserID))
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Nil(t, refreshCookieOf(t, resp))
-	assertLoggedOut(t, h, first)
-	assertLoggedOut(t, h, second)
+	assertLoggedOut(t, h.AuthHandler, first)
+	assertLoggedOut(t, h.AuthHandler, second)
 
-	resp = send(t, h, logoutAll(false, domaintest.UserID))
+	resp = send(t, h.AuthHandler, logoutAll(false, user.UserID))
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode, "logging out twice is not an error")
 }
 
 func TestLogoutAllWebClearsCookie(t *testing.T) {
-	h, _, _ := newTestHandler(t, true)
+	h := newTestHandler(t, true)
 
-	resp := send(t, h, logoutAll(true, domaintest.UserID))
+	resp := send(t, h.AuthHandler, logoutAll(true, domaintest.UserID))
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assertCookieCleared(t, resp)
 }
 
 func TestLogoutAllWithoutUserIDIsUnauthorized(t *testing.T) {
-	h, otp, sender := newTestHandler(t, true)
-	token := login(t, h, otp, sender)
+	h := newTestHandler(t, true)
+	token := login(t, h)
 
-	resp := send(t, h, logoutAll(false, ""))
+	resp := send(t, h.AuthHandler, logoutAll(false, ""))
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
-	resp = send(t, h, call{path: refreshPath, body: refreshBody(token)})
+	resp = send(t, h.AuthHandler, call{path: refreshPath, body: refreshBody(token)})
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "nothing was revoked")
 }
 
@@ -404,20 +434,24 @@ func TestAuthRoutesRejectBadBodies(t *testing.T) {
 		"Null":        "null",
 		"Array":       "[]",
 		"Number":      "1",
-		"WrongTypes":  `{"phone":1,"code":2,"refreshToken":3}`,
-		"Objects":     `{"phone":{},"code":[],"refreshToken":{"a":1}}`,
+		"WrongTypes":  `{"name":1,"username":2,"challengeToken":3,"recoveryCode":4,"addPasskeyToken":5,"refreshToken":6}`,
+		"Objects":     `{"name":{},"username":[],"challengeToken":{},"recoveryCode":[],"credential":"x","refreshToken":{"a":1}}`,
 		"Truncated":   `{"refreshToken":"abc`,
 		"Trailing":    `{}x`,
 		"Deep":        strings.Repeat("[", 100000) + strings.Repeat("]", 100000),
-		"InvalidUTF8": "{\"phone\":\"\xff\",\"code\":\"\xc0\xaf\",\"refreshToken\":\"\xff\"}",
+		"InvalidUTF8": "{\"name\":\"\xff\",\"recoveryCode\":\"\xc0\xaf\",\"refreshToken\":\"\xff\"}",
+	}
+	paths := []string{
+		registerBeginPath, registerFinishPath, loginFinishPath, recoveryBeginPath,
+		addBeginPath, addFinishPath, refreshPath, logoutPath,
 	}
 
-	for _, path := range []string{"/api/v1/auth/otp/request", verifyPath, refreshPath, logoutPath} {
+	for _, path := range paths {
 		for name, body := range bodies {
 			t.Run(path+"/"+name, func(t *testing.T) {
-				h, _, _ := newTestHandler(t, true)
+				h := newTestHandler(t, true)
 
-				resp := send(t, h, call{path: path, body: body})
+				resp := send(t, h.AuthHandler, call{path: path, body: body, userID: domaintest.UserID})
 
 				assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest)
 				assert.Less(t, resp.StatusCode, http.StatusInternalServerError)

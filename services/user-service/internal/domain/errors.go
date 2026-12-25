@@ -3,7 +3,7 @@ package domain
 import (
 	"errors"
 
-	"github.com/SamPariat/roundup/shared/phone"
+	"github.com/SamPariat/roundup/shared/profile"
 )
 
 // Sentinel errors are used as stable identities for errors.Is comparisons.
@@ -13,15 +13,22 @@ var (
 	// ErrUserNotFound is returned when no active user matches the lookup.
 	ErrUserNotFound = errors.New("user not found")
 
-	// ErrPhoneTaken is returned when creating a user whose phone number already
-	// belongs to an active user.
-	ErrPhoneTaken = errors.New("phone number already registered")
+	// ErrUsernameTaken is returned when creating a user with a username that
+	// another user, deleted or not, has.
+	ErrUsernameTaken = errors.New("username already taken")
 
-	// ErrInvalidPhone is returned when a phone number is not in E.164 format.
-	ErrInvalidPhone = phone.ErrInvalid
+	// ErrInvalidUsername is returned for a username that breaks the rules.
+	ErrInvalidUsername = profile.ErrInvalidUsername
 
-	// ErrInvalidName is returned when a profile update sets an empty name.
-	ErrInvalidName = errors.New("name must not be empty")
+	// ErrInvalidName is returned for a name that breaks the rules.
+	ErrInvalidName = profile.ErrInvalidName
+
+	// ErrInvalidUserID is returned when creating a user whose ID is not a UUID.
+	ErrInvalidUserID = errors.New("user ID must be a UUID")
+
+	// ErrAuthServiceUnavailable is returned when auth-service cannot revoke a
+	// deleted account's logins.
+	ErrAuthServiceUnavailable = errors.New("auth service unavailable")
 
 	// ErrInvalidPlatform is returned when a device token's platform is not iOS or Android.
 	ErrInvalidPlatform = errors.New("platform must be iOS or Android")
@@ -31,10 +38,6 @@ var (
 
 	// ErrDeviceTokenNotFound is returned when removing a token the user does not own.
 	ErrDeviceTokenNotFound = errors.New("device token not found")
-
-	// ErrTooManyPhones is returned when a contact lookup sends more than
-	// MaxLookupPhones numbers.
-	ErrTooManyPhones = errors.New("too many phone numbers in one lookup")
 
 	// ErrSquadNotFound is returned when the squad does not exist or the caller
 	// is not a member. The two are deliberately indistinguishable.

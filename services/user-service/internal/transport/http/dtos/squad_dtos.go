@@ -23,8 +23,8 @@ type UpdateSquadRequest struct {
 
 // AddMemberRequest carries the JSON body for POST /api/v1/squads/:squadID/members.
 type AddMemberRequest struct {
-	// Phone is the E.164 number of the Roundup user to add.
-	Phone string `json:"phone"`
+	// Username is the username of the Roundup user to add.
+	Username string `json:"username"`
 }
 
 // ChangeRoleRequest carries the JSON body for
@@ -80,7 +80,7 @@ type SquadMemberResponse struct {
 	// UserID is the member's user ID.
 	UserID string `json:"userID"`
 
-	// Name is "" until the member completes profile setup.
+	// Name is the member's display name.
 	Name string `json:"name"`
 
 	// AvatarURL is "" when no avatar is set.
@@ -127,7 +127,7 @@ type SquadDetailResponse struct {
 	MemberCount int `json:"memberCount"`
 
 	// CreatedByName is the creator's profile name; null if they have left
-	// the squad, "" if they have not set a name.
+	// the squad.
 	CreatedByName *string `json:"createdByName"`
 
 	// Members are earliest joiner first. Never null.

@@ -16,7 +16,7 @@ type Handlers struct {
 // are versioned under /api/v1 and act on behalf of the caller, so they
 // require X-User-ID (set by the gateway from the verified access token).
 // The /internal routes are for scheduler-service; the gateway doesn't route
-// them, so they are reachable only on the internal network.
+// them, and InternalCaller hides them should a request get through anyway.
 func RegisterRoutes(app *fiber.App, h *Handlers) {
 	v1 := app.Group(api.V1, middleware.UserID())
 
@@ -36,7 +36,7 @@ func RegisterRoutes(app *fiber.App, h *Handlers) {
 	event.Post("/start", h.Event.StartNight)
 	event.Post("/close", h.Event.Close)
 
-	internal := app.Group(api.InternalV1 + "/events")
+	internal := app.Group(api.InternalV1+"/events", middleware.InternalCaller())
 	internal.Post("/confirm-due", h.Event.ConfirmDue)
 	internal.Post("/close-due", h.Event.CloseDue)
 }

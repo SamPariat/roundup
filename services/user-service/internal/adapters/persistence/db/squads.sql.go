@@ -149,7 +149,7 @@ type GetSquadMemberRow struct {
 	UserID    uuid.UUID          `json:"user_id"`
 	Role      string             `json:"role"`
 	JoinedAt  pgtype.Timestamptz `json:"joined_at"`
-	Name      *string            `json:"name"`
+	Name      string             `json:"name"`
 	AvatarUrl *string            `json:"avatar_url"`
 }
 
@@ -194,7 +194,7 @@ type ListMemberPreviewsRow struct {
 	UserID    uuid.UUID          `json:"user_id"`
 	Role      string             `json:"role"`
 	JoinedAt  pgtype.Timestamptz `json:"joined_at"`
-	Name      *string            `json:"name"`
+	Name      string             `json:"name"`
 	AvatarUrl *string            `json:"avatar_url"`
 }
 
@@ -240,7 +240,7 @@ type ListSquadMembersRow struct {
 	UserID    uuid.UUID          `json:"user_id"`
 	Role      string             `json:"role"`
 	JoinedAt  pgtype.Timestamptz `json:"joined_at"`
-	Name      *string            `json:"name"`
+	Name      string             `json:"name"`
 	AvatarUrl *string            `json:"avatar_url"`
 }
 

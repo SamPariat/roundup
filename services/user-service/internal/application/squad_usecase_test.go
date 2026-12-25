@@ -246,21 +246,25 @@ func TestAddMember(t *testing.T) {
 	tests := []struct {
 		name        string
 		getMember   func(context.Context, string, string) (*domain.SquadMember, error)
-		phone       string
-		getByPhone  func(context.Context, string) (*domain.User, error)
+		username    string
+		lookup      func(context.Context, string) (*domain.User, error)
 		wantErr     error
 		wantAddedID string
 	}{
 		{
-			name:        "AnyMemberCanAdd",
-			getMember:   memberAs(domain.RoleMember),
-			phone:       testPhone,
-			getByPhone:  func(_ context.Context, _ string) (*domain.User, error) { return &domain.User{ID: "friend"}, nil },
+			name:      "AnyMemberCanAdd",
+			getMember: memberAs(domain.RoleMember),
+			username:  " Asha_99 ",
+			lookup: func(_ context.Context, username string) (*domain.User, error) {
+				assert.Equal(t, testUsername, username, "the stored form is looked up")
+
+				return &domain.User{ID: "friend"}, nil
+			},
 			wantAddedID: "friend",
 		},
-		{name: "NonMemberCannotAdd", getMember: notMember, phone: testPhone, wantErr: domain.ErrSquadNotFound},
-		{name: "InvalidPhone", getMember: memberAs(domain.RoleMember), phone: "12345", wantErr: domain.ErrInvalidPhone},
-		{name: "UnknownPhone", getMember: memberAs(domain.RoleMember), phone: testPhone, getByPhone: notFound, wantErr: domain.ErrUserNotFound},
+		{name: "NonMemberCannotAdd", getMember: notMember, username: testUsername, wantErr: domain.ErrSquadNotFound},
+		{name: "InvalidUsername", getMember: memberAs(domain.RoleMember), username: "no", wantErr: domain.ErrInvalidUsername},
+		{name: "UnknownUsername", getMember: memberAs(domain.RoleMember), username: testUsername, lookup: notFound, wantErr: domain.ErrUserNotFound},
 	}
 
 	for _, tt := range tests {
@@ -278,10 +282,10 @@ func TestAddMember(t *testing.T) {
 				},
 			}
 
-			_, err := NewSquadUseCase(squads, &fakeUserRepo{getByPhoneFn: tt.getByPhone}, rules(t)).AddMember(t.Context(), domain.AddMemberCommand{
-				SquadID: testSquadID,
-				ActorID: "actor",
-				Phone:   tt.phone,
+			_, err := NewSquadUseCase(squads, &fakeUserRepo{getByUsernameFn: tt.lookup}, rules(t)).AddMember(t.Context(), domain.AddMemberCommand{
+				SquadID:  testSquadID,
+				ActorID:  "actor",
+				Username: tt.username,
 			})
 
 			if tt.wantErr != nil {

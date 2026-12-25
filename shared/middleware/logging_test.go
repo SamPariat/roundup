@@ -152,21 +152,6 @@ func TestLoggingSkipsMetricsScrapes(t *testing.T) {
 	}
 }
 
-// TestLoggingRedactsPhoneNumbers hides a user's phone and the whole list of
-// contacts they upload; a venue's public phoneNumber stays.
-func TestLoggingRedactsPhoneNumbers(t *testing.T) {
-	lines := postJSON(t, LogFull,
-		`{"phones":["+919876543210","+14155550123"]}`,
-		`{"data":{"phone":"+919876543210","phoneNumber":"+91 80 4000 0000"}}`,
-	)
-
-	assert.Equal(t, map[string]any{"phones": redacted}, lines.req["reqBody"])
-	assert.Equal(t,
-		map[string]any{"data": map[string]any{"phone": redacted, "phoneNumber": "+91 80 4000 0000"}},
-		lines.resp["respBody"],
-	)
-}
-
 // postJSON sends body as a JSON POST to /echo, which replies with resp, and
 // returns the lines Logging wrote in mode.
 func postJSON(t *testing.T, mode LogMode, body, resp string) loggedLines {
@@ -197,7 +182,7 @@ func TestLoggingAddsCompactedBodies(t *testing.T) {
 }
 
 func TestLoggingAccessWritesOneLineWithoutBodies(t *testing.T) {
-	lines := postJSON(t, LogAccess, `{"phone":"+919876543210"}`, `{"success":true}`)
+	lines := postJSON(t, LogAccess, `{"recoveryCode":"ABCD"}`, `{"success":true}`)
 
 	assert.Equal(t, "POST", lines.resp["requestMethod"])
 	assert.Equal(t, "/echo", lines.resp["requestPath"])
@@ -237,13 +222,17 @@ func TestLoggingAccessNamesTheUpstreamAndTheClient(t *testing.T) {
 
 func TestLoggingRedactsSensitiveKeys(t *testing.T) {
 	lines := postJSON(t, LogFull,
-		`{"phone":"+919876543210","code":"123456"}`,
-		`{"data":[{"accessToken":"a","refreshToken":{"v":"r"},"userID":"u"}]}`,
+		`{"recoveryCode":"ABCD","challengeToken":"c","credential":{"id":"x"},"inviteToken":"i","username":"asha"}`,
+		`{"data":[{"accessToken":"a","refreshToken":{"v":"r"},"addPasskeyToken":"p","userID":"u"}]}`,
 	)
 
-	assert.Equal(t, map[string]any{"phone": redacted, "code": redacted}, lines.req["reqBody"])
+	assert.Equal(t, map[string]any{
+		"recoveryCode": redacted, "challengeToken": redacted, "credential": redacted, "inviteToken": redacted, "username": "asha",
+	}, lines.req["reqBody"])
 	assert.Equal(t,
-		map[string]any{"data": []any{map[string]any{"accessToken": redacted, "refreshToken": redacted, "userID": "u"}}},
+		map[string]any{"data": []any{map[string]any{
+			"accessToken": redacted, "refreshToken": redacted, "addPasskeyToken": redacted, "userID": "u",
+		}}},
 		lines.resp["respBody"],
 	)
 }
@@ -260,12 +249,12 @@ func TestLoggingLogsOnlyTheLengthOfInvalidJSON(t *testing.T) {
 // encoding/json binds object keys ignoring case, so these all work as requests.
 func TestLoggingRedactsSensitiveKeysWhateverTheirCase(t *testing.T) {
 	lines := postJSON(t, LogFull,
-		`{"RefreshToken":"r","ACCESSTOKEN":"a","Code":"1","PHONE":"p","Phones":["p"]}`,
+		`{"RefreshToken":"r","ACCESSTOKEN":"a","RecoveryCode":"1"}`,
 		`{"data":{"refre\u017fhToken":"r"}}`,
 	)
 
 	assert.Equal(t, map[string]any{
-		"RefreshToken": redacted, "ACCESSTOKEN": redacted, "Code": redacted, "PHONE": redacted, "Phones": redacted,
+		"RefreshToken": redacted, "ACCESSTOKEN": redacted, "RecoveryCode": redacted,
 	}, lines.req["reqBody"])
 	assert.Equal(t, map[string]any{"data": map[string]any{"refre\u017fhToken": redacted}}, lines.resp["respBody"])
 }

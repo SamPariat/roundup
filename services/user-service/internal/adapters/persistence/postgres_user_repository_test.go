@@ -1,11 +1,14 @@
 package persistence
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/SamPariat/roundup/services/user-service/internal/domain"
 	"github.com/SamPariat/roundup/shared/postgres/postgrestest"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,11 +25,17 @@ func newRepo(t *testing.T) *PostgresUserRepository {
 	return NewPostgresUserRepository(postgrestest.New(t, migrationsDir))
 }
 
-func mustCreateUser(t *testing.T, repo *PostgresUserRepository, phone string) *domain.User {
+// newUser returns a create command with a fresh ID.
+func newUser(username string) domain.CreateUserCommand {
+	return domain.CreateUserCommand{ID: uuid.NewString(), Username: username, Name: "Asha"}
+}
+
+func mustCreateUser(t *testing.T, repo *PostgresUserRepository, username string) *domain.User {
 	t.Helper()
 
-	user, err := repo.Create(t.Context(), phone)
+	user, created, err := repo.Create(t.Context(), newUser(username))
 	require.NoError(t, err)
+	require.True(t, created)
 
 	return user
 }
@@ -36,27 +45,189 @@ func mustCreateUser(t *testing.T, repo *PostgresUserRepository, phone string) *d
 func TestCreateAndGetUser(t *testing.T) {
 	ctx := t.Context()
 	repo := newRepo(t)
+	cmd := newUser("asha")
 
-	created := mustCreateUser(t, repo, "+919876543210")
-	assert.NotEmpty(t, created.ID)
-	assert.Empty(t, created.Name, "NULL name maps to empty string")
+	created, isNew, err := repo.Create(ctx, cmd)
+	require.NoError(t, err)
+	assert.True(t, isNew)
+	assert.Equal(t, cmd.ID, created.ID)
+	assert.Equal(t, "asha", created.Username)
+	assert.Equal(t, "Asha", created.Name)
 
 	byID, err := repo.GetByID(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, created, byID)
 
-	byPhone, err := repo.GetByPhone(ctx, "+919876543210")
+	byUsername, err := repo.GetByUsername(ctx, "asha")
 	require.NoError(t, err)
-	assert.Equal(t, created.ID, byPhone.ID)
+	assert.Equal(t, created, byUsername)
 }
 
-func TestCreateDuplicatePhoneReturnsErrPhoneTaken(t *testing.T) {
+func TestCreateTakenUsernameReturnsErrUsernameTaken(t *testing.T) {
 	repo := newRepo(t)
-	mustCreateUser(t, repo, "+919876543210")
+	mustCreateUser(t, repo, "asha")
 
-	_, err := repo.Create(t.Context(), "+919876543210")
+	_, _, err := repo.Create(t.Context(), newUser("asha"))
 
-	assert.ErrorIs(t, err, domain.ErrPhoneTaken)
+	assert.ErrorIs(t, err, domain.ErrUsernameTaken)
+}
+
+func TestCreateRejectsInvalidID(t *testing.T) {
+	cmd := newUser("asha")
+	cmd.ID = "not-a-uuid"
+
+	_, _, err := newRepo(t).Create(t.Context(), cmd)
+
+	assert.ErrorIs(t, err, domain.ErrInvalidUserID)
+}
+
+func TestCreateRetryByIDReturnsStoredUser(t *testing.T) {
+	repo := newRepo(t)
+	first := mustCreateUser(t, repo, "asha")
+	mustCreateUser(t, repo, "rohan")
+
+	// Neither a free nor a taken username changes what a retry returns.
+	for _, username := range []string{"asha", "other", "rohan"} {
+		again, created, err := repo.Create(t.Context(), domain.CreateUserCommand{ID: first.ID, Username: username, Name: "Changed"})
+
+		require.NoError(t, err, username)
+		assert.False(t, created)
+		assert.Equal(t, first, again)
+	}
+}
+
+func TestCreateRetryDoesNotReviveDeletedUser(t *testing.T) {
+	ctx := t.Context()
+	repo := newRepo(t)
+	user := mustCreateUser(t, repo, "asha")
+	require.NoError(t, repo.SoftDelete(ctx, user.ID))
+
+	again, created, err := repo.Create(ctx, domain.CreateUserCommand{ID: user.ID, Username: "asha", Name: "Asha"})
+
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, user.ID, again.ID)
+	_, err = repo.GetByID(ctx, user.ID)
+	assert.ErrorIs(t, err, domain.ErrUserNotFound, "still deleted")
+}
+
+type createResult struct {
+	created bool
+	err     error
+}
+
+// createTogether runs every command at once and returns what each got.
+func createTogether(t *testing.T, repo *PostgresUserRepository, cmds []domain.CreateUserCommand) []createResult {
+	t.Helper()
+
+	results := make([]createResult, len(cmds))
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+
+	for i, cmd := range cmds {
+		wg.Go(func() {
+			<-start
+
+			_, created, err := repo.Create(t.Context(), cmd)
+			results[i] = createResult{created: created, err: err}
+		})
+	}
+
+	close(start)
+	wg.Wait()
+
+	return results
+}
+
+const (
+	racers = 8
+	rounds = 10
+)
+
+func TestConcurrentCreatesOfOneUsername(t *testing.T) {
+	repo := newRepo(t)
+
+	for round := range rounds {
+		cmds := make([]domain.CreateUserCommand, racers)
+		for i := range cmds {
+			cmds[i] = newUser(fmt.Sprintf("asha_%d", round))
+		}
+
+		winners := 0
+
+		for _, r := range createTogether(t, repo, cmds) {
+			if r.err == nil {
+				assert.True(t, r.created)
+
+				winners++
+
+				continue
+			}
+
+			require.ErrorIs(t, r.err, domain.ErrUsernameTaken)
+		}
+
+		assert.Equal(t, 1, winners)
+	}
+}
+
+func TestConcurrentCreatesOfOneID(t *testing.T) {
+	repo := newRepo(t)
+
+	for round := range rounds {
+		cmd := newUser(fmt.Sprintf("asha_%d", round))
+		cmds := make([]domain.CreateUserCommand, racers)
+
+		for i := range cmds {
+			cmds[i] = cmd
+		}
+
+		winners := 0
+
+		for _, r := range createTogether(t, repo, cmds) {
+			require.NoError(t, r.err)
+
+			if r.created {
+				winners++
+			}
+		}
+
+		assert.Equal(t, 1, winners)
+	}
+}
+
+func TestDeletedUsernameStaysTaken(t *testing.T) {
+	ctx := t.Context()
+	repo := newRepo(t)
+
+	taken, err := repo.UsernameTaken(ctx, "asha")
+	require.NoError(t, err)
+	assert.False(t, taken)
+
+	user := mustCreateUser(t, repo, "asha")
+	require.NoError(t, repo.SoftDelete(ctx, user.ID))
+
+	taken, err = repo.UsernameTaken(ctx, "asha")
+	require.NoError(t, err)
+	assert.True(t, taken)
+
+	_, _, err = repo.Create(ctx, newUser("asha"))
+	assert.ErrorIs(t, err, domain.ErrUsernameTaken)
+}
+
+func TestExistsCountsDeletedUsers(t *testing.T) {
+	ctx := t.Context()
+	repo := newRepo(t)
+	user := mustCreateUser(t, repo, "asha")
+	require.NoError(t, repo.SoftDelete(ctx, user.ID))
+
+	for id, want := range map[string]bool{user.ID: true, uuid.NewString(): false, "not-a-uuid": false} {
+		got, err := repo.Exists(ctx, id)
+
+		require.NoError(t, err, id)
+		assert.Equal(t, want, got, id)
+	}
 }
 
 func TestGetByIDNotFound(t *testing.T) {
@@ -71,7 +242,7 @@ func TestGetByIDNotFound(t *testing.T) {
 func TestUpdateProfileOnlyChangesNonNilFields(t *testing.T) {
 	ctx := t.Context()
 	repo := newRepo(t)
-	user := mustCreateUser(t, repo, "+919876543210")
+	user := mustCreateUser(t, repo, "asha")
 
 	name, avatar := "Sam", "https://cdn.example/a.png"
 	_, err := repo.UpdateProfile(ctx, domain.UpdateProfileCommand{UserID: user.ID, Name: &name, AvatarURL: &avatar})
@@ -93,31 +264,15 @@ func TestUpdateProfileOnlyChangesNonNilFields(t *testing.T) {
 func TestSoftDeleteHidesUser(t *testing.T) {
 	ctx := t.Context()
 	repo := newRepo(t)
-	user := mustCreateUser(t, repo, "+919876543210")
+	user := mustCreateUser(t, repo, "asha")
 
 	require.NoError(t, repo.SoftDelete(ctx, user.ID))
 
 	_, err := repo.GetByID(ctx, user.ID)
 	require.ErrorIs(t, err, domain.ErrUserNotFound)
-	_, err = repo.GetByPhone(ctx, user.Phone)
+	_, err = repo.GetByUsername(ctx, user.Username)
 	require.ErrorIs(t, err, domain.ErrUserNotFound)
 	assert.ErrorIs(t, repo.SoftDelete(ctx, user.ID), domain.ErrUserNotFound, "deleting twice")
-}
-
-func TestSoftDeletedPhoneCanSignUpAgain(t *testing.T) {
-	ctx := t.Context()
-	repo := newRepo(t)
-	user := mustCreateUser(t, repo, "+919876543210")
-
-	require.NoError(t, repo.SoftDelete(ctx, user.ID))
-
-	again, err := repo.Create(ctx, "+919876543210")
-	require.NoError(t, err, "a soft-deleted user's phone must be free to sign up again")
-	assert.NotEqual(t, user.ID, again.ID, "re-signup creates a new user, not a revived one")
-
-	found, err := repo.GetByPhone(ctx, "+919876543210")
-	require.NoError(t, err)
-	assert.Equal(t, again.ID, found.ID, "lookup by phone returns the active user")
 }
 
 // --- device tokens ---
@@ -125,8 +280,8 @@ func TestSoftDeletedPhoneCanSignUpAgain(t *testing.T) {
 func TestUpsertMovesTokenToNewOwnerAndKeepsCreatedAt(t *testing.T) {
 	ctx := t.Context()
 	repo := newRepo(t)
-	alice := mustCreateUser(t, repo, "+919800000001")
-	bob := mustCreateUser(t, repo, "+919800000002")
+	alice := mustCreateUser(t, repo, "alice")
+	bob := mustCreateUser(t, repo, "bob")
 
 	first, err := repo.Upsert(ctx, domain.RegisterDeviceTokenCommand{UserID: alice.ID, Token: "tok-1", Platform: domain.PlatformIOS})
 	require.NoError(t, err)
@@ -148,7 +303,7 @@ func TestUpsertMovesTokenToNewOwnerAndKeepsCreatedAt(t *testing.T) {
 func TestUpsertRejectsUnknownPlatform(t *testing.T) {
 	// The use case validates platforms first; the CHECK constraint is the backstop.
 	repo := newRepo(t)
-	user := mustCreateUser(t, repo, "+919876543210")
+	user := mustCreateUser(t, repo, "asha")
 
 	_, err := repo.Upsert(t.Context(), domain.RegisterDeviceTokenCommand{UserID: user.ID, Token: "tok-1", Platform: "ios"})
 
@@ -158,8 +313,8 @@ func TestUpsertRejectsUnknownPlatform(t *testing.T) {
 func TestDeleteTokenRequiresOwner(t *testing.T) {
 	ctx := t.Context()
 	repo := newRepo(t)
-	owner := mustCreateUser(t, repo, "+919800000001")
-	other := mustCreateUser(t, repo, "+919800000002")
+	owner := mustCreateUser(t, repo, "alice")
+	other := mustCreateUser(t, repo, "bob")
 	_, err := repo.Upsert(ctx, domain.RegisterDeviceTokenCommand{UserID: owner.ID, Token: "tok-1", Platform: domain.PlatformIOS})
 	require.NoError(t, err)
 
@@ -171,9 +326,9 @@ func TestDeleteTokenRequiresOwner(t *testing.T) {
 func TestDeleteAllForUserOnlyRemovesThatUsersTokens(t *testing.T) {
 	ctx := t.Context()
 	repo := newRepo(t)
-	alice := mustCreateUser(t, repo, "+919800000001")
+	alice := mustCreateUser(t, repo, "alice")
 
-	bob := mustCreateUser(t, repo, "+919800000002")
+	bob := mustCreateUser(t, repo, "bob")
 	for _, cmd := range []domain.RegisterDeviceTokenCommand{
 		{UserID: alice.ID, Token: "alice-ios", Platform: domain.PlatformIOS},
 		{UserID: alice.ID, Token: "alice-android", Platform: domain.PlatformAndroid},
@@ -188,19 +343,4 @@ func TestDeleteAllForUserOnlyRemovesThatUsersTokens(t *testing.T) {
 	require.ErrorIs(t, repo.Delete(ctx, domain.RemoveDeviceTokenCommand{UserID: alice.ID, Token: "alice-ios"}), domain.ErrDeviceTokenNotFound)
 	assert.NoError(t, repo.Delete(ctx, domain.RemoveDeviceTokenCommand{UserID: bob.ID, Token: "bob-ios"}), "bob's token survives")
 	assert.NoError(t, repo.DeleteAllForUser(ctx, "not-a-uuid"), "invalid ID is a no-op")
-}
-
-func TestListByPhonesReturnsActiveMatchesOnly(t *testing.T) {
-	ctx := t.Context()
-	repo := newRepo(t)
-
-	active := mustCreateUser(t, repo, "+919876543210")
-	deleted := mustCreateUser(t, repo, "+919876543211")
-	require.NoError(t, repo.SoftDelete(ctx, deleted.ID))
-
-	users, err := repo.ListByPhones(ctx, []string{"+919876543210", "+919876543211", "+14155550123"})
-	require.NoError(t, err)
-
-	require.Len(t, users, 1)
-	assert.Equal(t, active.ID, users[0].ID)
 }

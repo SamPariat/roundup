@@ -12,8 +12,17 @@ const V1 = "/api/v1"
 const InternalV1 = "/internal/v1"
 
 // UsersPath is user-service's users collection. auth-service calls POST on it
-// directly at login; the gateway blocks that POST from clients.
+// directly at signup; the gateway blocks that POST from clients.
 const UsersPath = V1 + "/users"
+
+// UsernamesPath is where auth-service asks user-service whether a username is
+// free: GET UsernamesPath/{username}.
+const UsernamesPath = InternalV1 + "/usernames"
+
+// InternalUsersPath is auth-service's internal users collection. user-service
+// calls POST InternalUsersPath/{userID}/revoke when an account is deleted, to
+// remove everything that can log in to it.
+const InternalUsersPath = InternalV1 + "/users"
 
 // SquadsPath is user-service's squads collection. venue-service calls
 // GET SquadsPath/{squadID} directly to check that a caller is a member.
@@ -30,6 +39,10 @@ const ClientHeader = "X-Client"
 
 // ClientWeb is the ClientHeader value of the browser app.
 const ClientWeb = "web"
+
+// AddPasskeyTokenHeader carries the token that proves a recent passkey login,
+// needed to remove a passkey. A header because clients may drop a DELETE body.
+const AddPasskeyTokenHeader = "X-Add-Passkey-Token" //nolint:gosec // a header name, not a credential
 
 // Service names, used as the logger name and in startup messages.
 const (

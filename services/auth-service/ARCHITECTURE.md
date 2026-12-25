@@ -2,12 +2,12 @@
 
 ## Context
 
-auth-service logs users in with their phone number and issues the tokens every other service relies on. A user requests a one-time code (sent by SMS; logged in beta), verifies it, and receives:
+auth-service signs users in with passkeys and issues the tokens every other service relies on. There is no password and nothing is sent to the user: a passkey logs in, and a one-time recovery code is the only way back without one. Signing in gives:
 
 - an **access token**: a 5-minute JWT signed with **Ed25519** (`shared/authtoken`). The gateway verifies it with the public key and turns its `sub` into the `X-User-ID` header for upstream services.
 - a **refresh token**: 256 bits, random at login and then derived from the one before it, valid 30 days (never past 90 days after login), **rotated on every use**. Only its SHA-256 hash is stored.
 
-Users themselves live in user-service. At login, auth-service calls user-service's internal `POST /api/v1/users` (create-or-get) to turn a verified phone into a user ID. The routes are public, since they are how a client gets a token in the first place; only logging out everywhere needs a logged-in caller.
+Users themselves (username, name) live in user-service; auth-service holds only what can log in to them. Signing up, logging in and recovering are public, since they are how a client gets a token; managing passkeys and logging out everywhere need a logged-in caller.
 
 ---
 
@@ -16,48 +16,74 @@ Users themselves live in user-service. At login, auth-service calls user-service
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │  TRANSPORT   internal/transport/http/                            │
-│  AuthHandler: otp/request, otp/verify, refresh, logout, sessions │
+│  AuthHandler: passkeys, recovery, refresh, logout, sessions,     │
+│  internal revoke                                                 │
 └──────────────────────────┬───────────────────────────────────────┘
                            ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │  APPLICATION internal/application/                               │
-│  OTPUseCase (Request, Verify) · TokenUseCase (Refresh, Logout,   │
-│  LogoutAll)                                                      │
+│  PasskeyUseCase (signup, login, recovery, add, list, remove,     │
+│  revoke) · TokenUseCase (Refresh, Logout, LogoutAll)             │
 │  TokenIssuer (access JWTs + refresh tokens)                      │
 └──────────────────────────┬───────────────────────────────────────┘
                            ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│  DOMAIN      internal/domain/   — imports only the standard lib  │
-│  OTPCode, StoredRefreshToken, TokenPair, LoginResult, errors     │
-│  Ports: OTPRepository, SessionRepository, OTPSender, UserDirectory│
+│  DOMAIN      internal/domain/   — no HTTP, SQL or WebAuthn types │
+│  User, Passkey, Challenge, session and token types, errors       │
+│  Ports: AccountRepository, ChallengeRepository,                  │
+│  SessionRepository, PasskeyAuthenticator, UserDirectory          │
 └──────────────────────────▲───────────────────────────────────────┘
                            │ implemented by
 ┌──────────────────────────┴───────────────────────────────────────┐
 │  ADAPTERS    internal/adapters/                                  │
-│  persistence/ PostgresOTPRepository, PostgresSessionRepository   │
-│  sms/         ConsoleSender (beta)                               │
+│  persistence/ PostgresAccountRepository,                         │
+│               PostgresChallengeRepository,                       │
+│               PostgresSessionRepository                          │
+│  webauthn/    WebAuthnPasskeyAdapter (go-webauthn/webauthn)      │
 │  users/       UserServiceClient (HTTP, 3 s timeout)              │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## Login Flow
+## Flows
+
+Every ceremony is two calls. `begin` returns `{challengeToken, options}`; the client passes `options` to the platform's passkey API and sends the result to `finish`. The token is 32 random bytes, stored as SHA-256, valid 5 minutes, and used up by deleting its row in the same transaction as what `finish` stores. A wrong, expired, used or wrong-kind challenge is one 401.
+
+Passkeys must be discoverable and must verify the user (biometrics or PIN). Attestation is not requested. The user handle is the user ID's 16 bytes. All verification is the library's.
 
 ```
-POST /otp/request {phone}
-  ├─ phone valid (shared/phone)?               no → 400
-  ├─ < 3 codes for this phone in 15 min?       no → 429
-  └─ store sha256(phone:code), expires 5 min → OTPSender.Send → 202
-
-POST /otp/verify {phone, code}
-  ├─ newest code for phone, unused, unexpired? no → 401
-  ├─ 5 wrong guesses already on this code?    yes → 429 (even for the right code)
-  ├─ code matches (constant time; or OTP_DEV_CODE in beta)?  no → attempts++, 401
-  ├─ user-service create-or-get                fails → 503 (code NOT consumed; retry works)
-  ├─ consume code (only once, enforced in SQL)
-  └─ new session + first refresh token → 200 {tokens, userID, isNewUser}
+Sign up  register/begin {name, username}: validate, user-service says the name is free, pick the user ID
+         register/finish: verify passkey -> user-service creates the user (idempotent by ID)
+                          -> one transaction: use challenge, store passkey, recovery code, session
+Log in   login/begin (nothing typed, so it reveals nothing about accounts)
+         login/finish: verify against the user's passkeys -> one transaction: lock account, use challenge,
+                       record sign count and last use, session, add-passkey token
+Recover  recovery/begin {recoveryCode}: the code is looked up, not used up
+         register/finish: one transaction: replace code, use challenge, delete passkeys and challenges,
+                          revoke sessions, store new passkey and session
+Add      add/begin {addPasskeyToken}: token checked, not used up; existing passkeys excluded
+         add/finish: one transaction: lock account, use challenge and token, store passkey
+Remove   DELETE passkeys/{id}: one transaction: lock account, use token, delete; 404 if not yours,
+         409 if it is the only one (either keeps the token)
+Revoke   POST /internal/v1/users/{id}/revoke (account deletion): passkeys, recovery code, challenges, sessions
 ```
+
+A signup that fails after the passkey was verified (user-service or database down) can be sent again unchanged: the challenge is still unused.
+
+A sign count that goes backwards (a possibly copied key) is refused. Synced passkeys always report zero, which is allowed.
+
+### The account lock
+
+Every account has exactly one `recovery_codes` row. Every transaction that changes or relies on an existing account's credentials locks it first (`FOR UPDATE`; recovery's `UPDATE` of it does the same). No row means no account. So a login or add already in flight, for example by a thief, either commits before a recovery or deletion, which then removes what it made, or runs after and finds the passkey, token or account gone.
+
+### Add-passkey token
+
+A login returns a single-use `addPasskeyToken`, valid 10 minutes. Adding or removing a passkey needs it, so a stolen access token alone can do neither. Removing a passkey and logging out everywhere cancel the user's unused tokens and unfinished adds, so a thief being locked out cannot first add a passkey of their own.
+
+### Recovery code
+
+16 random bytes in Crockford base32, shown once in groups of four. Input ignores case, spaces and dashes, and reads O as 0 and I or L as 1. Only the SHA-256 of the bytes is stored.
 
 ---
 
@@ -73,7 +99,7 @@ If a used token is presented **later than that**, it was probably copied: the le
 
 Access tokens are not revoked by logout. They expire within 5 minutes; that is the cost of the gateway verifying them without a database lookup.
 
-`DELETE /api/v1/auth/sessions` logs out everywhere: it revokes every session of the caller, named by the `X-User-ID` header the gateway sets. It is idempotent.
+`DELETE /api/v1/auth/sessions` logs out everywhere: it revokes every session of the caller, and cancels their unused add-passkey tokens. The caller is named by the `X-User-ID` header the gateway sets. It is idempotent.
 
 ---
 
@@ -97,23 +123,34 @@ If a private key leaks, skip straight to replacing both. Everyone's app gets a n
 
 ## HTTP Routes
 
-The full request/response contract is in [`shared/api/openapi.yaml`](../../shared/api/openapi.yaml) (Swagger UI at `localhost:8080/docs`); this table is an overview.
+The full request/response contract is in [`shared/api/openapi.yaml`](../../shared/api/openapi.yaml) (Swagger UI at `localhost:8080/docs`); this table is an overview. Public paths are under `/api/v1/auth`.
 
 | Method | Path | Success | Errors |
 |---|---|---|---|
-| POST | `/api/v1/auth/otp/request` | 202 | 400 bad phone, 429 too many requests |
-| POST | `/api/v1/auth/otp/verify` | 200 `LoginResponse` | 400, 401 invalid code, 429 too many attempts, 503 user-service down |
-| POST | `/api/v1/auth/refresh` | 200 `TokenPairResponse` | 401 invalid / expired / reused after 10 seconds |
-| POST | `/api/v1/auth/logout` | 204 | 401 unknown token |
-| DELETE | `/api/v1/auth/sessions` | 204 | 401 missing `X-User-ID` |
+| POST | `/passkeys/register/begin` | 200 challenge | 400, 409 username taken, 503 |
+| POST | `/passkeys/register/finish` | 201 tokens + recovery code | 401, 409 username taken or passkey already registered, 503 |
+| POST | `/passkeys/login/begin` | 200 challenge | |
+| POST | `/passkeys/login/finish` | 200 tokens + add-passkey token | 401 |
+| POST | `/recovery/begin` | 200 challenge | 401 invalid code, 503 |
+| POST | `/passkeys/add/begin` (signed in) | 200 challenge | 401, 503 |
+| POST | `/passkeys/add/finish` (signed in) | 201 passkey | 401, 409 already registered |
+| GET | `/passkeys` (signed in) | 200 list, oldest first | 401 |
+| DELETE | `/passkeys/{passkeyID}` (signed in, `X-Add-Passkey-Token`) | 204 | 401, 404, 409 last passkey |
+| POST | `/refresh` | 200 tokens | 401 invalid / expired / reused after 10 seconds |
+| POST | `/logout` | 204 | 401 unknown token |
+| DELETE | `/sessions` (signed in) | 204 | 401 |
+| POST | `/internal/v1/users/{userID}/revoke` | 204 | 400, 404 without `X-Internal-Caller` |
+
+A web client (`X-Client: web`) gets the refresh token as an httpOnly cookie instead of in the body.
 
 ## Error Mapping
 
 | Domain sentinel | HTTP status |
 |---|---|
-| `ErrInvalidPhone`, body fails to bind | 400 |
-| `ErrInvalidCode`, `ErrInvalidRefreshToken` | 401 |
-| `ErrTooManyRequests`, `ErrTooManyAttempts` | 429 |
+| `ErrInvalidName`, `ErrInvalidUsername`, body fails to bind | 400 |
+| `ErrInvalidChallenge`, `ErrInvalidPasskey`, `ErrInvalidRecoveryCode`, `ErrInvalidRefreshToken` | 401 |
+| `ErrPasskeyNotFound` | 404 |
+| `ErrUsernameTaken`, `ErrPasskeyRegistered`, `ErrLastPasskey` | 409 |
 | `ErrUserServiceUnavailable` | 503 |
 | anything else | 500 |
 
@@ -123,9 +160,11 @@ The full request/response contract is in [`shared/api/openapi.yaml`](../../share
 
 | Table | Purpose |
 |---|---|
-| `otp_codes` | Hash of each code sent, with attempts, expiry and consumed time. Only the newest per phone is valid; older rows are kept for the request rate limit. |
 | `sessions` | One per login (device): `user_id`, `revoked_at`. |
 | `refresh_tokens` | `token_hash` (unique), `expires_at`, `used_at`; belongs to a session. |
+| `passkeys` | `credential_id` (unique), `user_id`, `credential` (the library's record), `last_used_at`. |
+| `recovery_codes` | `user_id` (primary key), `code_hash` (unique). Also the account lock. |
+| `webauthn_challenges` | `token_hash`, `kind` (signup, login, recovery, add, add_token), `user_id`, `data`, `expires_at`. Expired rows are deleted when a challenge is created. |
 
 ## Configuration
 
@@ -138,16 +177,16 @@ The full request/response contract is in [`shared/api/openapi.yaml`](../../share
 | `JWT_PRIVATE_KEY` | — | Required; Ed25519 PEM from `make jwt-keys` |
 | `ACCESS_TOKEN_TTL` / `REFRESH_TOKEN_TTL` | 5m / 720h | Go durations |
 | `SESSION_MAX_AGE` | 2160h | Go duration; a session ends this long after login |
-| `OTP_DEV_CODE` | — | Beta only; startup panics if set in prod |
-
-In prod, `cmd/main.go` refuses to start until a real SMS provider adapter exists; the console sender is beta-only.
+| `WEBAUTHN_RP_ID` | — | Required; the domain passkeys belong to. Changing it breaks every passkey |
+| `WEBAUTHN_ORIGINS` | — | Required, comma-separated: web origins and `android:apk-key-hash:...` |
 
 ## Testing Strategy
 
 | Layer | Tests |
 |---|---|
-| application | In-memory fakes (`domain/domaintest`) and an injected clock: rate limit, wrong/expired/old/used codes, attempt counting, dev code, user-service outage, rotation, the 10-second reuse window, reuse revoking the session, the 90-day cap, logging out everywhere |
-| persistence | `postgrestest` against real Postgres (needs `TEST_POSTGRES_DSN`): counting, newest code, consume-once, repeated and concurrent rotation, expired-token cleanup, revoke, revoke all |
-| users client | `httptest` user-service: 201/200, error statuses, bad bodies, unreachable, timeout |
-| transport/http | `fiber.Test()` on the real use cases over the `domaintest` fakes: the native body token, the web refresh cookie (attributes, rotation, body over cookie), missing tokens, logout clearing the cookie, logging out everywhere |
-| config | Defaults, and panics for dev code in prod, bad key, bad TTLs |
+| application | In-memory fakes (`domain/domaintest`) and an injected clock: signup and its retries, challenge kind, expiry and single use, add, remove, recovery, revoke, refresh rotation and reuse, the 90-day cap |
+| persistence | `postgrestest` against real Postgres (needs `TEST_POSTGRES_DSN`): every transaction and its rollbacks, and races (login or add against recovery, one challenge twice, two removals) |
+| webauthn | Real ceremonies with a software authenticator (`descope/virtualwebauthn`): origin, relying party ID, user verification, wrong key, sign count going backwards |
+| users client | `httptest` user-service: statuses, bad bodies, unreachable, timeout |
+| transport/http | `fiber.Test()` on the real use cases over the fakes: every route and status, the web refresh cookie |
+| config | Defaults, and panics for missing or bad settings |

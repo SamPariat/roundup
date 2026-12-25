@@ -7,14 +7,13 @@ import (
 	"context"
 
 	"github.com/SamPariat/roundup/services/auth-service/internal/adapters/persistence"
-	"github.com/SamPariat/roundup/services/auth-service/internal/adapters/sms"
 	"github.com/SamPariat/roundup/services/auth-service/internal/adapters/users"
+	"github.com/SamPariat/roundup/services/auth-service/internal/adapters/webauthn"
 	"github.com/SamPariat/roundup/services/auth-service/internal/application"
 	"github.com/SamPariat/roundup/services/auth-service/internal/config"
 	transporthttp "github.com/SamPariat/roundup/services/auth-service/internal/transport/http"
 	"github.com/SamPariat/roundup/shared/api"
 	"github.com/SamPariat/roundup/shared/cgroup"
-	"github.com/SamPariat/roundup/shared/env"
 	"github.com/SamPariat/roundup/shared/logger"
 	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/postgres"
@@ -27,9 +26,9 @@ func main() {
 	cfg := config.Load()
 	log := logger.New(api.AuthService, cfg.LogLevel)
 
-	// Only a console sender exists so far; prod needs a real SMS provider.
-	if cfg.Env == env.Prod {
-		log.Fatal("no SMS provider configured for prod; the console sender is beta-only")
+	passkeys, err := webauthn.NewWebAuthnPasskeyAdapter(cfg.WebAuthnRPID, cfg.WebAuthnOrigins)
+	if err != nil {
+		log.Fatal("invalid WebAuthn settings", zap.Error(err))
 	}
 
 	pool, err := postgres.Connect(context.Background(), cfg.PostgresDSN)
@@ -40,13 +39,13 @@ func main() {
 	postgres.Metrics(pool)
 	cgroup.Metrics()
 
-	otpRepo := persistence.NewPostgresOTPRepository(pool)
 	sessionRepo := persistence.NewPostgresSessionRepository(pool)
-	otpSender := sms.NewConsoleSender(log)
+	challengeRepo := persistence.NewPostgresChallengeRepository(pool)
+	accountRepo := persistence.NewPostgresAccountRepository(pool)
 	userDirectory := users.NewUserServiceClient(cfg.UserServiceURL)
 
 	issuer := application.NewTokenIssuer(cfg.JWTPrivateKey, cfg.AccessTokenTTL, cfg.RefreshTokenTTL, cfg.SessionMaxAge)
-	otpUC := application.NewOTPUseCase(otpRepo, otpSender, userDirectory, sessionRepo, issuer, cfg.OTPDevCode)
+	passkeyUC := application.NewPasskeyUseCase(challengeRepo, accountRepo, userDirectory, passkeys, issuer)
 	tokenUC := application.NewTokenUseCase(sessionRepo, issuer)
 
 	app := fiber.New()
@@ -54,7 +53,7 @@ func main() {
 	server.Health(app, log, map[string]server.Check{"postgres": pool.Ping})
 	server.Metrics(app)
 	transporthttp.RegisterRoutes(app, &transporthttp.Handlers{
-		Auth: transporthttp.NewAuthHandler(otpUC, tokenUC, cfg.CookieSecure),
+		Auth: transporthttp.NewAuthHandler(passkeyUC, tokenUC, cfg.CookieSecure),
 	})
 
 	log.Info("starting "+api.AuthService, zap.String("env", cfg.Env), zap.String("port", cfg.Port))

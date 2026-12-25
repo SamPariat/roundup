@@ -19,8 +19,9 @@ type Querier interface {
 	CountSquadMembers(ctx context.Context, squadID uuid.UUID) (int64, error)
 	// Creates a squad. The caller adds the creator as its first admin.
 	CreateSquad(ctx context.Context, arg CreateSquadParams) (Squad, error)
-	// Creates a user with just a phone number; the profile is filled in later.
-	CreateUser(ctx context.Context, phone string) (User, error)
+	// Creates a user. Returns no row if the ID or the username is already used;
+	// the constraints decide, so two racing requests cannot both win.
+	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	// Removes a token, only if this user owns it.
 	DeleteDeviceToken(ctx context.Context, arg DeleteDeviceTokenParams) (int64, error)
 	// Removes every token a user registered, when their account is deleted.
@@ -34,8 +35,12 @@ type Querier interface {
 	GetSquadMember(ctx context.Context, arg GetSquadMemberParams) (GetSquadMemberRow, error)
 	// Returns an active (not soft-deleted) user by ID.
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
-	// Returns the active user with this phone number.
-	GetUserByPhone(ctx context.Context, phone string) (User, error)
+	// Returns a user by ID, deleted or not, for retries of a create or a delete.
+	GetUserByIDWithDeleted(ctx context.Context, id uuid.UUID) (User, error)
+	// Returns the active user with this username.
+	GetUserByUsername(ctx context.Context, username string) (User, error)
+	// Deleted users count: their usernames are never reused.
+	IsUsernameTaken(ctx context.Context, username string) (bool, error)
 	// Returns the first per_squad active members (earliest joiner first) of each
 	// of the given squads in one query, for the avatar row on the squad list.
 	ListMemberPreviews(ctx context.Context, arg ListMemberPreviewsParams) ([]ListMemberPreviewsRow, error)
@@ -46,8 +51,6 @@ type Querier interface {
 	// the page starts after the (created_at, id) the cursor names. id breaks ties
 	// so no squad is skipped or repeated between pages.
 	ListSquadsForUser(ctx context.Context, arg ListSquadsForUserParams) ([]ListSquadsForUserRow, error)
-	// Returns the active users with any of these phone numbers, for contact lookup.
-	ListUsersByPhones(ctx context.Context, phones []string) ([]User, error)
 	// Serialises membership changes to one squad for the rest of the transaction.
 	LockSquad(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Makes the longest-standing member admin. user_id breaks ties so the choice
@@ -55,7 +58,7 @@ type Querier interface {
 	PromoteEarliestMember(ctx context.Context, squadID uuid.UUID) error
 	// Removes a user from a squad. Returns 0 rows if they were not in it.
 	RemoveSquadMember(ctx context.Context, arg RemoveSquadMemberParams) (int64, error)
-	// Marks a user deleted. Their phone number becomes free to sign up again.
+	// Marks a user deleted. The row stays, so the username is never reused.
 	SoftDeleteUser(ctx context.Context, id uuid.UUID) (int64, error)
 	// Sets the name and/or avatar of a squad; a NULL argument leaves that column
 	// as it is, and an empty avatar URL clears the picture.

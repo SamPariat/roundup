@@ -8,17 +8,17 @@ import (
 
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain"
 	"github.com/SamPariat/roundup/shared/postgres/postgrestest"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// postgres_repositories_test.go runs both repositories against a real,
+// postgres_repositories_test.go runs the repositories against a real,
 // freshly migrated Postgres database. Tests are skipped unless
 // TEST_POSTGRES_DSN is set (see shared/postgres/postgrestest).
 
 const (
 	migrationsDir = "../../../db/migrations"
-	phone         = "+919876543210"
 	userID        = "7dc92d84-1950-43d6-b676-debacf84d830"
 )
 
@@ -28,67 +28,28 @@ func hash(s string) []byte {
 	return sum[:]
 }
 
-// --- OTP codes ---
+// startSession stores a session the way the account transactions do and
+// returns its ID.
+func startSession(t *testing.T, repo *PostgresSessionRepository, userID, token string, expiresAt time.Time) string {
+	t.Helper()
 
-func TestOTPCountSinceAndLatest(t *testing.T) {
-	ctx := t.Context()
-	repo := NewPostgresOTPRepository(postgrestest.New(t, migrationsDir))
-	before := time.Now().Add(-time.Second)
+	require.NoError(t, createSession(t.Context(), repo.queries, uuid.MustParse(userID),
+		domain.NewSession{TokenHash: hash(token), ExpiresAt: expiresAt}))
 
-	require.NoError(t, repo.Create(ctx, phone, hash("111111"), time.Now().Add(5*time.Minute)))
-	require.NoError(t, repo.Create(ctx, phone, hash("222222"), time.Now().Add(5*time.Minute)))
-	require.NoError(t, repo.Create(ctx, "+919800000002", hash("333333"), time.Now().Add(5*time.Minute)))
-
-	n, err := repo.CountSince(ctx, phone, before)
-	require.NoError(t, err)
-	assert.Equal(t, 2, n, "counts only this phone's codes")
-
-	n, err = repo.CountSince(ctx, phone, time.Now().Add(time.Minute))
-	require.NoError(t, err)
-	assert.Zero(t, n, "codes before the window are not counted")
-
-	latest, err := repo.Latest(ctx, phone)
-	require.NoError(t, err)
-	assert.Equal(t, hash("222222"), latest.CodeHash, "the newest code wins")
-	assert.Nil(t, latest.ConsumedAt)
-}
-
-func TestOTPLatestNeverRequested(t *testing.T) {
-	repo := NewPostgresOTPRepository(postgrestest.New(t, migrationsDir))
-
-	_, err := repo.Latest(t.Context(), phone)
-
-	assert.ErrorIs(t, err, domain.ErrInvalidCode)
-}
-
-func TestOTPAttemptsAndConsumeOnce(t *testing.T) {
-	ctx := t.Context()
-	repo := NewPostgresOTPRepository(postgrestest.New(t, migrationsDir))
-	require.NoError(t, repo.Create(ctx, phone, hash("111111"), time.Now().Add(5*time.Minute)))
-	code, err := repo.Latest(ctx, phone)
+	stored, err := repo.FindRefreshToken(t.Context(), hash(token))
 	require.NoError(t, err)
 
-	require.NoError(t, repo.IncrementAttempts(ctx, code.ID))
-	require.NoError(t, repo.IncrementAttempts(ctx, code.ID))
-	require.NoError(t, repo.Consume(ctx, code.ID))
-
-	code, err = repo.Latest(ctx, phone)
-	require.NoError(t, err)
-	assert.Equal(t, 2, code.Attempts)
-	assert.NotNil(t, code.ConsumedAt)
-
-	assert.ErrorIs(t, repo.Consume(ctx, code.ID), domain.ErrInvalidCode, "a code can be consumed once")
+	return stored.SessionID
 }
 
 // --- sessions and refresh tokens ---
 
-func TestSessionCreateAndFind(t *testing.T) {
+func TestSessionStartAndFind(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
 	expires := time.Now().Add(time.Hour).Truncate(time.Microsecond)
 
-	sessionID, err := repo.Create(ctx, userID, hash("refresh-1"), expires)
-	require.NoError(t, err)
+	sessionID := startSession(t, repo, userID, "refresh-1", expires)
 
 	stored, err := repo.FindRefreshToken(ctx, hash("refresh-1"))
 	require.NoError(t, err)
@@ -106,8 +67,7 @@ func TestSessionCreateAndFind(t *testing.T) {
 func TestSessionRotateAgainChangesNothing(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
-	sessionID, err := repo.Create(ctx, userID, hash("old"), time.Now().Add(time.Hour))
-	require.NoError(t, err)
+	sessionID := startSession(t, repo, userID, "old", time.Now().Add(time.Hour))
 
 	rotate := func() (old, next *domain.StoredRefreshToken) {
 		t.Helper()
@@ -137,8 +97,7 @@ func TestSessionRotateAgainChangesNothing(t *testing.T) {
 func TestSessionRevoke(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
-	sessionID, err := repo.Create(ctx, userID, hash("refresh-1"), time.Now().Add(time.Hour))
-	require.NoError(t, err)
+	sessionID := startSession(t, repo, userID, "refresh-1", time.Now().Add(time.Hour))
 
 	require.NoError(t, repo.Revoke(ctx, sessionID))
 	require.NoError(t, repo.Revoke(ctx, sessionID), "revoking twice is a no-op")
@@ -152,10 +111,8 @@ func TestSessionRotateDeletesOnlyItsExpiredTokens(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
 	later, earlier := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
-	sessionID, err := repo.Create(ctx, userID, hash("used"), later)
-	require.NoError(t, err)
-	_, err = repo.Create(ctx, userID, hash("other-session-expired"), earlier)
-	require.NoError(t, err)
+	sessionID := startSession(t, repo, userID, "used", later)
+	startSession(t, repo, userID, "other-session-expired", earlier)
 
 	rotate := func(from, to string, expiresAt time.Time) {
 		t.Helper()
@@ -168,7 +125,7 @@ func TestSessionRotateDeletesOnlyItsExpiredTokens(t *testing.T) {
 	rotate("used", "expired", earlier)
 	rotate("expired", "current", later)
 
-	_, err = repo.FindRefreshToken(ctx, hash("expired"))
+	_, err := repo.FindRefreshToken(ctx, hash("expired"))
 	require.ErrorIs(t, err, domain.ErrInvalidRefreshToken, "the expired token is deleted")
 
 	for _, kept := range []string{"used", "current", "other-session-expired"} {
@@ -184,8 +141,7 @@ func TestSessionRevokeAll(t *testing.T) {
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
 
 	for token, owner := range map[string]string{"first": userID, "second": userID, "other": otherUserID} {
-		_, err := repo.Create(ctx, owner, hash(token), time.Now().Add(time.Hour))
-		require.NoError(t, err)
+		startSession(t, repo, owner, token, time.Now().Add(time.Hour))
 	}
 
 	require.NoError(t, repo.RevokeAll(ctx, userID))
@@ -214,8 +170,7 @@ func TestSessionConcurrentRotationsAllSucceed(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 	token := func(n int) []byte { return hash(fmt.Sprintf("token-%d", n)) }
 
-	sessionID, err := repo.Create(ctx, userID, token(0), later)
-	require.NoError(t, err)
+	sessionID := startSession(t, repo, userID, "token-0", later)
 
 	rotate := func(n int) error {
 		old, err := repo.FindRefreshToken(ctx, token(n))
@@ -257,8 +212,7 @@ func TestSessionConcurrentRotationsAllSucceed(t *testing.T) {
 func TestSessionRotationAfterRevokeAllStaysRevoked(t *testing.T) {
 	ctx := t.Context()
 	repo := NewPostgresSessionRepository(postgrestest.New(t, migrationsDir))
-	sessionID, err := repo.Create(ctx, userID, hash("first"), time.Now().Add(time.Hour))
-	require.NoError(t, err)
+	sessionID := startSession(t, repo, userID, "first", time.Now().Add(time.Hour))
 	first, err := repo.FindRefreshToken(ctx, hash("first"))
 	require.NoError(t, err)
 

@@ -52,7 +52,8 @@ Plan → Vote → RSVP → Go out → Scan the bill → Settle → Remember
 | Budget cap          | Set max spend per person before the outing                                      | Planned |
 | Recurring outings   | Every Friday auto-created with the same squad (a scheduler-service job)         | Planned |
 | Calendar sync       | Export outing to Google / Apple Calendar                                        | Planned |
-| Invite links        | Shareable link — join without being in the squad                                | Deferred |
+| Squad invite links  | Shareable link or QR code to join a squad                                       | Next    |
+| Event invite links  | Join one outing without being in the squad                                      | Deferred |
 | Guest mode          | RSVP and settle bill without creating an account                                | Deferred |
 | Cross-squad outings | Merge two squads for one event                                                  | Planned |
 
@@ -100,7 +101,7 @@ The bill is the reason to open an event: `ACTIVE` means the bill is open. Money 
 | Debt settled        | Instant notification when a debt is marked paid         |
 | Friday prompt       | Weekly push if no outing is planned for the weekend     |
 | Quiet hours         | User-set window where no notifications are sent         |
-| Channels            | FCM push (primary), WhatsApp Business API               |
+| Channels            | FCM push (primary), WhatsApp Business API (only with an opt-in phone number; accounts have none) |
 
 Time-based notifications (nudges, reminders, the Friday prompt) are scheduler-service jobs.
 
@@ -155,7 +156,7 @@ Time-based notifications (nudges, reminders, the Friday prompt) are scheduler-se
 
 ┌──────────────────────────────────────────────────────┐
 │  External                                            │
-│  Google Places · SMS provider · OCR provider          │
+│  Google Places · OCR provider                         │
 │  Cloudinary · FCM · WhatsApp Business                │
 └──────────────────────────────────────────────────────┘
 ```
@@ -175,8 +176,8 @@ Time-based notifications (nudges, reminders, the Friday prompt) are scheduler-se
 | Service              | Status  | Port | DB   | Owns |
 | -------------------- | ------- | ---- | ---- | ---- |
 | API Gateway          | Built   | 8080 | —    | Routing, token check, rate limits, CORS |
-| Auth Service         | Built   | 3001 | 5433 | Phone OTP, sessions, access + refresh tokens |
-| User Service         | Built   | 3002 | 5434 | Profiles, squads, members, device tokens |
+| Auth Service         | Built   | 3001 | 5433 | Passkeys, recovery codes, sessions, access + refresh tokens |
+| User Service         | Built   | 3002 | 5434 | Profiles and usernames, squads, members, device tokens |
 | Event Service        | Built   | 3003 | 5435 | Events, RSVPs, suggestions, votes, the event lifecycle |
 | Billing Service      | Next    | 3004 | 5436 | Bills, splits, debts |
 | Scheduler Service    | Next    | 3005 | —    | Calls other services' internal endpoints on a schedule |
@@ -199,7 +200,9 @@ All public HTTP routes are versioned under `/api/v1`.
 
 | Caller       | Callee        | Call                                          | When                              | Status  |
 | ------------ | ------------- | --------------------------------------------- | --------------------------------- | ------- |
-| Auth         | User          | `POST /api/v1/users`                          | Login — create or get user        | Built   |
+| Auth         | User          | `GET /internal/v1/usernames/:username`, `POST /api/v1/users` | Signup                  | Built   |
+| Auth         | User          | `GET /api/v1/users/me`                        | Recovery and adding a passkey     | Built   |
+| User         | Auth          | `POST /internal/v1/users/:userID/revoke`      | Account deletion                  | Built   |
 | Venue        | User          | squad members / my squads (`shared/userclient`) | Before every squad operation    | Built   |
 | Event        | User          | squad members (`shared/userclient`)           | Before every event operation      | Built   |
 | Event        | Venue         | place details, `POST /internal/v1/venues/photo-urls`, record visit | Suggest, show, close the night | Built   |
@@ -221,7 +224,7 @@ The gateway verifies access tokens itself with auth-service's public keys; it ne
 | -------------- | -------------------------- | ------------ |
 | Hexagonal (ports & adapters) | Every service | Domain at the centre; port interfaces in `domain/port.go`; Postgres, HTTP and providers are adapters. |
 | Repository     | Every service              | All DB queries behind a domain interface. Use cases never touch sqlc/pgx directly. |
-| Port / Adapter | Auth — SMS                 | `OTPSender` interface; console adapter in beta, an SMS provider in prod. |
+| Port / Adapter | Auth — passkeys            | WebAuthn behind a domain interface; the `go-webauthn` library is the adapter. |
 | Port / Adapter | Venue — Places             | `PlaceProvider` interface; `GooglePlacesAdapter` implements it. |
 | Port / Adapter | Billing — receipts         | `ReceiptScanner` interface; the OCR provider is an adapter. |
 | State machine  | Event Service              | `DRAFT → VOTING → CONFIRMED → ACTIVE → CLOSED`; only the next step is allowed, re-checked inside each SQL write. |
@@ -241,8 +244,8 @@ The gateway verifies access tokens itself with auth-service's public keys; it ne
 
 The goose migrations are the source of truth. Read them rather than a copy here:
 
-- auth-service — `services/auth-service/db/migrations/` (OTP codes, sessions, refresh tokens)
-- user-service — `services/user-service/db/migrations/` (users, device tokens, squads, squad members)
+- auth-service — `services/auth-service/db/migrations/` (passkeys, recovery codes, challenges, sessions, refresh tokens)
+- user-service — `services/user-service/db/migrations/` (users, device tokens, squads, squad members, squad invites)
 - event-service — `services/event-service/db/migrations/` (events, RSVPs, nominations, votes)
 - venue-service — `services/venue-service/db/migrations/` (saved venues, visits, venue snapshots)
 
@@ -424,7 +427,7 @@ No event store. It reads from the other services' internal endpoints, and a sche
 | Category | SDK / API                               | Free tier                        | Used by              | Status  |
 | -------- | --------------------------------------- | -------------------------------- | -------------------- | ------- |
 | Maps     | Places API (New), plain HTTP            | 10,000 calls/month per SKU       | Venue Service        | Built   |
-| Auth     | SMS provider (e.g. MSG91)               | Beta uses a console sender       | Auth Service         | Needed for launch |
+| Auth     | `go-webauthn/webauthn`                  | Open source                      | Auth Service         | Built   |
 | Receipts | OCR provider (to be chosen)             | —                                | Billing Service      | Next    |
 | Push     | Firebase FCM (`firebase.google.com/go`) | Unlimited                        | Notification Service | Planned |
 | Messages | WhatsApp Business API                   | Per-conversation pricing         | Notification Service | Planned |
@@ -438,7 +441,7 @@ No event store. It reads from the other services' internal endpoints, and a sche
 - Render, Singapore. All Go services run **in one container on one Starter web service** ($7/mo, always on), started by a small supervisor; only the gateway is public.
 - **One Supabase Pro project**, a role and a schema per service, reached through the session-mode pooler.
 - **The venue cache is in-process**, so it empties on a restart; there is no shared cache service.
-- The web build is a Render static site that proxies `/api/*` to the gateway (same site, so the refresh cookie works without a domain); Android and iOS builds go through EAS (both from `roundup-ui`).
+- The web build is a Render static site that proxies `/api/*` to the gateway (same site, so the refresh cookie works without a domain). Passkeys are bound to the web domain, so buy the domain before the first real user; Android and iOS builds go through EAS (both from `roundup-ui`).
 - Logs and metrics in production are Render's built-ins; Prometheus, Grafana and Loki are local only.
 - Paid plans throughout (Render Pro workspace, Supabase Pro). Rough hosting cost ≈ $57/month; the Google Places API is the larger variable cost.
 
@@ -456,7 +459,8 @@ Gateway, auth-service, user-service (profiles, squads, permissions), venue-servi
 
 1. **billing-service**: bills, receipt scanning, equal split, netting, mark as paid
 2. **scheduler-service**: voting deadlines and closing the night happen on their own
-3. **Launch blockers**: an SMS provider for auth, then the first Render deploy
+3. **Squad invite links**: join by link or QR code
+4. **Launch**: the passkey screens in `roundup-ui`, a domain, then the first Render deploy
 
 ### After that
 

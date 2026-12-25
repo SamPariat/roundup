@@ -20,10 +20,17 @@ func RegisterRoutes(app *fiber.App, upstreams config.Upstreams, keys authtoken.K
 	auth := middleware.RequireAuth(keys)
 	v1 := app.Group(api.V1)
 
-	// Logging out everywhere acts on the signed-in user, unlike the other
-	// /auth routes, so it needs a token. Registered before the public routes
-	// so it wins.
+	// Logging out everywhere and managing passkeys act on the signed-in user,
+	// unlike the other /auth routes, so they need a token. Registered before
+	// the public routes so they win. The passkey routes that take a second
+	// token count against the login limit, so that token cannot be guessed at
+	// without bound.
+	login := middleware.AuthRateLimit()
+
 	v1.Delete("/auth/sessions", auth, proxy.To(upstreams.Auth, timeout))
+	v1.All("/auth/passkeys/add/*", auth, login, proxy.To(upstreams.Auth, timeout))
+	v1.Get("/auth/passkeys", auth, proxy.To(upstreams.Auth, timeout))
+	v1.Delete("/auth/passkeys/:passkeyID", auth, login, proxy.To(upstreams.Auth, timeout))
 
 	// Public: login and token refresh are how a client gets a token. Being
 	// unauthenticated, they are rate limited per client IP; refresh and logout,
@@ -31,10 +38,10 @@ func RegisterRoutes(app *fiber.App, upstreams config.Upstreams, keys authtoken.K
 	session := middleware.SessionRateLimit()
 	v1.All("/auth/refresh", session, proxy.To(upstreams.Auth, timeout))
 	v1.All("/auth/logout", session, proxy.To(upstreams.Auth, timeout))
-	v1.All("/auth/*", middleware.AuthRateLimit(), proxy.To(upstreams.Auth, timeout))
+	v1.All("/auth/*", login, proxy.To(upstreams.Auth, timeout))
 
 	// Creating users is internal: auth-service calls user-service directly at
-	// login. Registered before the /users group so it wins.
+	// signup. Registered before the /users group so it wins.
 	app.Post(api.UsersPath, notFoundHandler)
 
 	v1.Group("/users", auth).All("/*", proxy.To(upstreams.User, timeout))

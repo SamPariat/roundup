@@ -20,15 +20,19 @@ func NewUserHandler(uc *application.UserUseCase) *UserHandler {
 	return &UserHandler{uc: uc}
 }
 
-// Create handles POST /api/v1/users. Called by auth-service after a phone is
-// verified. Returns 201 for a new user and 200 if the user already existed.
+// Create handles POST /api/v1/users, called by auth-service at signup. Returns
+// 201 for a new user and 200 if the ID already existed.
 func (h *UserHandler) Create(c fiber.Ctx) error {
 	var req dtos.CreateUserRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
 	}
 
-	user, created, err := h.uc.CreateOrGet(c.Context(), req.Phone)
+	user, created, err := h.uc.Create(c.Context(), domain.CreateUserCommand{
+		ID:       req.ID,
+		Username: req.Username,
+		Name:     req.Name,
+	})
 	if err != nil {
 		return response.Error(c, errorStatus(err), err)
 	}
@@ -39,6 +43,17 @@ func (h *UserHandler) Create(c fiber.Ctx) error {
 	}
 
 	return c.Status(status).JSON(response.OK(dtos.UserToResponse(user)))
+}
+
+// UsernameAvailability handles GET /internal/v1/usernames/:username, called by
+// auth-service before it asks for a passkey.
+func (h *UserHandler) UsernameAvailability(c fiber.Ctx) error {
+	available, err := h.uc.UsernameAvailable(c.Context(), c.Params("username"))
+	if err != nil {
+		return response.Error(c, errorStatus(err), err)
+	}
+
+	return c.Status(fiber.StatusOK).JSON(response.OK(dtos.UsernameAvailabilityResponse{Available: available}))
 }
 
 // GetMe handles GET /api/v1/users/me.
@@ -77,20 +92,4 @@ func (h *UserHandler) DeleteMe(c fiber.Ctx) error {
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
-}
-
-// Lookup handles POST /api/v1/users/lookup: which of the caller's contacts
-// are on Roundup. Phones travel in the body so they stay out of URLs and logs.
-func (h *UserHandler) Lookup(c fiber.Ctx) error {
-	var req dtos.LookupUsersRequest
-	if err := c.Bind().Body(&req); err != nil {
-		return response.Error(c, fiber.StatusBadRequest, err)
-	}
-
-	users, err := h.uc.Lookup(c.Context(), middleware.UserIDFrom(c), req.Phones)
-	if err != nil {
-		return response.Error(c, errorStatus(err), err)
-	}
-
-	return c.Status(fiber.StatusOK).JSON(response.OK(dtos.UsersToLookupResponse(users)))
 }

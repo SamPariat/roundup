@@ -310,7 +310,7 @@ All routes are versioned under `/api/v1`.
 | DELETE | /api/v1/squads/:squadID/favorites/:placeID | FavoriteHandler.Remove | FavoriteUseCase.Remove | 204 |
 | GET | /api/v1/squads/:squadID/history | HistoryHandler.List | HistoryUseCase.List | 200 |
 | POST | /api/v1/squads/:squadID/history | HistoryHandler.Record | HistoryUseCase.Record | 201 |
-| POST | /internal/v1/venues/photo-urls | VenueHandler.PhotoURLs | VenueUseCase.PhotoURLs | 200 (internal; event-service) |
+| POST | /internal/v1/venues/photo-urls | VenueHandler.PhotoURLs | VenueUseCase.PhotoURLs | 200 (internal; event-service; 404 without `X-Internal-Caller`) |
 
 Search takes query params `lat`, `lng`, `radius`, `query`, `type` and `cursor`.
 
@@ -339,23 +339,16 @@ All `/squads/:squadID/*` routes, and `GET /venues/:placeID` (for `savedIn`), req
 ## Database Schema
 
 ```sql
--- saved_venues
-CREATE TABLE saved_venues (
-    id       BIGSERIAL   PRIMARY KEY,
-    squad_id TEXT        NOT NULL,
-    user_id  TEXT        NOT NULL,
-    place_id TEXT        NOT NULL,
-    name     TEXT        NOT NULL,
-    saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_saved_venues UNIQUE (squad_id, user_id, place_id)
-);
-
--- venue_visits — see db/migrations/0002_create_venue_visits.sql for the full definition
-
--- 0003 adds the snapshot columns to both tables (all NOT NULL with defaults):
--- address, rating, rating_count, price_level, photo_ref, photo_width, photo_height
--- 0004 adds the photo's first author to both, for the credit Google requires:
--- photo_author_name, photo_author_uri
+-- saved_venues: see db/migrations/0001_create_saved_venues.sql
+-- venue_visits: see db/migrations/0002_create_venue_visits.sql
+--
+-- Each row carries a snapshot of the venue's display fields:
+-- address, rating, rating_count, price_level, photo_ref, photo_width,
+-- photo_height, photo_author_name, photo_author_uri (for Google's credit).
+--
+-- uq_saved_venues (squad_id, user_id, place_id): no duplicate favorites.
+-- uq_venue_visits (squad_id, event_id, place_id): no duplicate visits.
+-- Both start with squad_id, so they also serve the per-squad lists.
 ```
 
 ---
@@ -400,6 +393,7 @@ request ──► RequestID ──► Logging ──► [UserID — squad routes
 | `RequestID` | `shared/middleware` | Reads or generates `X-Request-Id`, stores it in locals, echoes it on the response |
 | `Logging` | `shared/middleware` | Logs method, path, status, latency, and request ID |
 | `UserID` | `shared/middleware` | Squad routes and venue details: requires a UUID `X-User-ID` header (401 otherwise) and stores it for `UserIDFrom` |
+| `InternalCaller` | `shared/middleware` | `/internal` routes: 404 without `X-Internal-Caller`, which the gateway deletes from client requests |
 
 **Token validation is not in this chain.** It happens in the API gateway, which sets `X-User-ID` from the verified access token. The service trusts that header, so it must only be reachable through the gateway.
 

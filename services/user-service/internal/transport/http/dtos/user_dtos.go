@@ -4,15 +4,27 @@ import "time"
 
 // CreateUserRequest carries the JSON body for POST /api/v1/users.
 type CreateUserRequest struct {
-	// Phone is the verified phone number in E.164 format, e.g. "+919876543210".
-	Phone string `json:"phone"`
+	// ID is the user's UUID, chosen by auth-service.
+	ID string `json:"id"`
+
+	// Username is 3 to 20 letters, digits or underscores. Stored lowercase.
+	Username string `json:"username"`
+
+	// Name is the display name, 1 to 50 characters.
+	Name string `json:"name"`
+}
+
+// UsernameAvailabilityResponse answers GET /internal/v1/usernames/:username.
+type UsernameAvailabilityResponse struct {
+	// Available is false once any user, deleted ones included, has the name.
+	Available bool `json:"available"`
 }
 
 // UpdateProfileRequest carries the JSON body for PATCH /api/v1/users/me.
 // Omitted or null fields are left unchanged.
 type UpdateProfileRequest struct {
 	// Name is the new display name. Surrounding whitespace is trimmed; a blank
-	// name is rejected with 400.
+	// or over-50-character name is rejected with 400.
 	Name *string `json:"name"`
 
 	// AvatarURL is the new avatar image URL. An empty string clears it.
@@ -24,10 +36,10 @@ type UserResponse struct {
 	// ID is the user's UUID, shared with auth-service.
 	ID string `json:"id"`
 
-	// Phone is the phone number in E.164 format.
-	Phone string `json:"phone"`
+	// Username is unique and lowercase.
+	Username string `json:"username"`
 
-	// Name is "" until the user completes profile setup.
+	// Name is the display name.
 	Name string `json:"name"`
 
 	// AvatarURL is "" when no avatar is set.
@@ -38,32 +50,4 @@ type UserResponse struct {
 
 	// UpdatedAt is when the profile last changed, as an RFC 3339 timestamp.
 	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-// LookupUsersRequest carries the JSON body for POST /api/v1/users/lookup.
-type LookupUsersRequest struct {
-	// Phones are E.164 numbers from the caller's contacts. Invalid ones are
-	// skipped; at most domain.MaxLookupPhones.
-	Phones []string `json:"phones"`
-}
-
-// UserSummaryResponse is the public part of a user, as shown to other users.
-type UserSummaryResponse struct {
-	// ID is the user's UUID.
-	ID string `json:"id"`
-
-	// Phone is the phone number in E.164 format.
-	Phone string `json:"phone"`
-
-	// Name is "" until the user completes profile setup.
-	Name string `json:"name"`
-
-	// AvatarURL is "" when no avatar is set.
-	AvatarURL string `json:"avatarURL"`
-}
-
-// LookupUsersResponse lists the Roundup users found among the sent phones.
-type LookupUsersResponse struct {
-	// Users are the matches, in no particular order. Never null.
-	Users []UserSummaryResponse `json:"users"`
 }
