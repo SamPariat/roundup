@@ -1,3 +1,4 @@
+-- 0002_create_venue_visits.sql
 -- Venue visits made by squads during events, with a snapshot of the venue's
 -- display fields so history renders without a provider call.
 

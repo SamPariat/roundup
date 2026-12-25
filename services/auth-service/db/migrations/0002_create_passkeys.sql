@@ -3,7 +3,7 @@
 -- phone or password manager.
 
 -- +goose Up
-CREATE TABLE passkeys
+CREATE TABLE IF NOT EXISTS passkeys
 (
     id            UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     -- Unique: finds the passkey on a login and stops one being registered twice.
@@ -16,7 +16,7 @@ CREATE TABLE passkeys
 );
 
 -- Login, the settings list, recovery and deletion all read a user's passkeys.
-CREATE INDEX idx_passkeys_user ON passkeys (user_id);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys (user_id);
 
 -- +goose Down
-DROP TABLE passkeys;
+DROP TABLE IF EXISTS passkeys;

@@ -48,9 +48,11 @@ type ChallengeData struct {
 	// State is the passkey adapter's ceremony state.
 	State json.RawMessage `json:"state,omitempty"`
 
-	// Username and Name are what a signup asked for.
+	// Username is the username a signup asked for.
 	Username string `json:"username,omitempty"`
-	Name     string `json:"name,omitempty"`
+
+	// Name is the name a signup asked for.
+	Name string `json:"name,omitempty"`
 
 	// CodeHash is the hash of the recovery code that started a recovery.
 	CodeHash []byte `json:"codeHash,omitempty"`

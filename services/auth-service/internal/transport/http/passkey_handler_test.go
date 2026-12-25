@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,9 +14,13 @@ import (
 	"github.com/SamPariat/roundup/services/auth-service/internal/domain/domaintest"
 	"github.com/SamPariat/roundup/shared/api"
 	"github.com/SamPariat/roundup/shared/middleware"
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func dataMap(t *testing.T, resp *http.Response) map[string]any {
@@ -30,7 +36,7 @@ func dataMap(t *testing.T, resp *http.Response) map[string]any {
 func addToken(t *testing.T, h *testAuth, userID string) string {
 	t.Helper()
 
-	resp := send(t, h.AuthHandler, call{path: loginFinishPath, body: loginBody(t, h, userID, "phone")})
+	resp := send(t, h.Handlers, call{path: loginFinishPath, body: loginBody(t, h, userID, "phone")})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	token, _ := dataMap(t, resp)["addPasskeyToken"].(string)
@@ -49,7 +55,7 @@ type passkeyJSON struct {
 func listPasskeys(t *testing.T, h *testAuth, userID string) []passkeyJSON {
 	t.Helper()
 
-	resp := send(t, h.AuthHandler, call{method: http.MethodGet, path: passkeysPath, userID: userID})
+	resp := send(t, h.Handlers, call{method: http.MethodGet, path: passkeysPath, userID: userID})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	var out struct {
@@ -67,7 +73,7 @@ func addPasskey(t *testing.T, h *testAuth, userID, credentialID string) *http.Re
 
 	challenge := begin(t, h, call{path: addBeginPath, userID: userID, body: `{"addPasskeyToken":"` + addToken(t, h, userID) + `"}`})
 
-	return send(t, h.AuthHandler, call{
+	return send(t, h.Handlers, call{
 		path: addFinishPath, userID: userID,
 		body: finishBody(t, challenge, domaintest.Response{ID: credentialID, AAGUID: domaintest.ICloudAAGUID}),
 	})
@@ -93,7 +99,7 @@ func revoke(userID string, internal bool) call {
 func finishers(t *testing.T, h *testAuth, web bool) map[string]*http.Response {
 	t.Helper()
 
-	signup := send(t, h.AuthHandler, call{path: registerFinishPath, body: signupBody(t, h, "asha", "phone"), web: web})
+	signup := send(t, h.Handlers, call{path: registerFinishPath, body: signupBody(t, h, "asha", "phone"), web: web})
 	require.Equal(t, http.StatusCreated, signup.StatusCode)
 
 	var userID string
@@ -101,7 +107,7 @@ func finishers(t *testing.T, h *testAuth, web bool) map[string]*http.Response {
 		userID = id
 	}
 
-	login := send(t, h.AuthHandler, call{path: loginFinishPath, body: loginBody(t, h, userID, "phone"), web: web})
+	login := send(t, h.Handlers, call{path: loginFinishPath, body: loginBody(t, h, userID, "phone"), web: web})
 	require.Equal(t, http.StatusOK, login.StatusCode)
 
 	return map[string]*http.Response{"recoveryCode": signup, "addPasskeyToken": login}
@@ -153,13 +159,13 @@ func TestRegisterBeginErrors(t *testing.T) {
 		`{"name":"Ravi","username":"r"}`:    http.StatusBadRequest,
 		`{"name":"Ravi","username":"ASHA"}`: http.StatusConflict,
 	} {
-		resp := send(t, h.AuthHandler, call{path: registerBeginPath, body: body})
+		resp := send(t, h.Handlers, call{path: registerBeginPath, body: body})
 
 		assert.Equal(t, want, resp.StatusCode, body)
 	}
 
 	h.users.Err = domain.ErrUserServiceUnavailable
-	resp := send(t, h.AuthHandler, call{path: registerBeginPath, body: `{"name":"Ravi","username":"ravi"}`})
+	resp := send(t, h.Handlers, call{path: registerBeginPath, body: `{"name":"Ravi","username":"ravi"}`})
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 }
 
@@ -168,21 +174,21 @@ func TestRegisterFinishErrors(t *testing.T) {
 	body := signupBody(t, h, "asha", "phone")
 
 	h.users.Err = domain.ErrUserServiceUnavailable
-	resp := send(t, h.AuthHandler, call{path: registerFinishPath, body: body})
+	resp := send(t, h.Handlers, call{path: registerFinishPath, body: body})
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 
 	h.users.Err = nil
 	late := signupBody(t, h, "asha", "other")
-	resp = send(t, h.AuthHandler, call{path: registerFinishPath, body: body})
+	resp = send(t, h.Handlers, call{path: registerFinishPath, body: body})
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "the same request works again")
 
-	resp = send(t, h.AuthHandler, call{path: registerFinishPath, body: body})
+	resp = send(t, h.Handlers, call{path: registerFinishPath, body: body})
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "challenge used")
 
-	resp = send(t, h.AuthHandler, call{path: registerFinishPath, body: late})
+	resp = send(t, h.Handlers, call{path: registerFinishPath, body: late})
 	assert.Equal(t, http.StatusConflict, resp.StatusCode, "username taken")
 
-	resp = send(t, h.AuthHandler, call{path: registerFinishPath, body: signupBody(t, h, "ravi", "")})
+	resp = send(t, h.Handlers, call{path: registerFinishPath, body: signupBody(t, h, "ravi", "")})
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "bad passkey")
 }
 
@@ -195,7 +201,7 @@ func TestLoginFinishErrors(t *testing.T) {
 		loginBody(t, h, domaintest.UserID, "phone"),
 		finishBody(t, "unknown", domaintest.Response{ID: "phone", UserID: user.UserID}),
 	} {
-		resp := send(t, h.AuthHandler, call{path: loginFinishPath, body: body})
+		resp := send(t, h.Handlers, call{path: loginFinishPath, body: body})
 
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, body)
 	}
@@ -207,22 +213,22 @@ func TestRecovery(t *testing.T) {
 	body := `{"recoveryCode":"` + user.RecoveryCode + `"}`
 
 	h.users.Err = domain.ErrUserServiceUnavailable
-	resp := send(t, h.AuthHandler, call{path: recoveryBeginPath, body: body})
+	resp := send(t, h.Handlers, call{path: recoveryBeginPath, body: body})
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 
 	h.users.Err = nil
 
 	challenge := begin(t, h, call{path: recoveryBeginPath, body: body})
-	resp = send(t, h.AuthHandler, call{path: registerFinishPath, body: finishBody(t, challenge, domaintest.Response{ID: "new"}), web: true})
+	resp = send(t, h.Handlers, call{path: registerFinishPath, body: finishBody(t, challenge, domaintest.Response{ID: "new"}), web: true})
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	assert.NotNil(t, refreshCookieOf(t, resp))
 
 	out := dataMap(t, resp)
 	assert.Equal(t, user.UserID, out["userID"])
 	assert.NotEqual(t, user.RecoveryCode, out["recoveryCode"])
-	assertLoggedOut(t, h.AuthHandler, user.RefreshToken)
+	assertLoggedOut(t, h.Handlers, user.RefreshToken)
 
-	resp = send(t, h.AuthHandler, call{path: recoveryBeginPath, body: body})
+	resp = send(t, h.Handlers, call{path: recoveryBeginPath, body: body})
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "the old code is replaced")
 }
 
@@ -246,13 +252,13 @@ func TestAddListAndRemovePasskeys(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, addPasskey(t, h, user.UserID, "laptop").StatusCode, "already registered")
 
 	token := addToken(t, h, user.UserID)
-	resp = send(t, h.AuthHandler, remove(user.UserID, added.ID, "wrong"))
+	resp = send(t, h.Handlers, remove(user.UserID, added.ID, "wrong"))
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	resp = send(t, h.AuthHandler, remove(user.UserID, uuid.NewString(), token))
+	resp = send(t, h.Handlers, remove(user.UserID, uuid.NewString(), token))
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-	resp = send(t, h.AuthHandler, remove(user.UserID, added.ID, token))
+	resp = send(t, h.Handlers, remove(user.UserID, added.ID, token))
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
-	resp = send(t, h.AuthHandler, remove(user.UserID, list[0].ID, addToken(t, h, user.UserID)))
+	resp = send(t, h.Handlers, remove(user.UserID, list[0].ID, addToken(t, h, user.UserID)))
 	assert.Equal(t, http.StatusConflict, resp.StatusCode, "last passkey")
 	assert.Len(t, listPasskeys(t, h, user.UserID), 1)
 }
@@ -260,7 +266,7 @@ func TestAddListAndRemovePasskeys(t *testing.T) {
 func TestListPasskeysIsAnArrayWhenEmpty(t *testing.T) {
 	h := newTestHandler(t, true)
 
-	resp := send(t, h.AuthHandler, call{method: http.MethodGet, path: passkeysPath, userID: domaintest.UserID})
+	resp := send(t, h.Handlers, call{method: http.MethodGet, path: passkeysPath, userID: domaintest.UserID})
 
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -272,17 +278,17 @@ func TestAddErrors(t *testing.T) {
 	user := signUp(t, h)
 	body := `{"addPasskeyToken":"` + addToken(t, h, user.UserID) + `"}`
 
-	resp := send(t, h.AuthHandler, call{path: addBeginPath, userID: user.UserID, body: `{"addPasskeyToken":"wrong"}`})
+	resp := send(t, h.Handlers, call{path: addBeginPath, userID: user.UserID, body: `{"addPasskeyToken":"wrong"}`})
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
-	resp = send(t, h.AuthHandler, call{
+	resp = send(t, h.Handlers, call{
 		path: addFinishPath, userID: user.UserID,
 		body: finishBody(t, "unknown", domaintest.Response{ID: "laptop"}),
 	})
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
 	h.users.Err = domain.ErrUserServiceUnavailable
-	resp = send(t, h.AuthHandler, call{path: addBeginPath, userID: user.UserID, body: body})
+	resp = send(t, h.Handlers, call{path: addBeginPath, userID: user.UserID, body: body})
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 }
 
@@ -294,7 +300,7 @@ func TestSignedInRoutesNeedUserID(t *testing.T) {
 		{method: http.MethodDelete, path: passkeysPath + "/" + domaintest.UserID},
 		{method: http.MethodDelete, path: sessionPath},
 	} {
-		resp := send(t, newTestHandler(t, true).AuthHandler, in)
+		resp := send(t, newTestHandler(t, true).Handlers, in)
 
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, in.method+" "+in.path)
 	}
@@ -304,19 +310,19 @@ func TestRevokeUser(t *testing.T) {
 	h := newTestHandler(t, true)
 	user := signUp(t, h)
 
-	resp := send(t, h.AuthHandler, revoke(user.UserID, false))
+	resp := send(t, h.Handlers, revoke(user.UserID, false))
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "hidden from clients")
 	require.Len(t, listPasskeys(t, h, user.UserID), 1)
 
 	for range 2 {
-		resp = send(t, h.AuthHandler, revoke(user.UserID, true))
+		resp = send(t, h.Handlers, revoke(user.UserID, true))
 		require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	}
 
 	assert.Empty(t, listPasskeys(t, h, user.UserID))
-	assertLoggedOut(t, h.AuthHandler, user.RefreshToken)
+	assertLoggedOut(t, h.Handlers, user.RefreshToken)
 
-	resp = send(t, h.AuthHandler, revoke("nonsense", true))
+	resp = send(t, h.Handlers, revoke("nonsense", true))
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
@@ -331,7 +337,7 @@ func TestDatabaseFailureIsA500(t *testing.T) {
 		{method: http.MethodGet, path: passkeysPath, userID: domaintest.UserID},
 		revoke(domaintest.UserID, true),
 	} {
-		resp := send(t, h.AuthHandler, in)
+		resp := send(t, h.Handlers, in)
 
 		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, in.path)
 	}
@@ -341,7 +347,7 @@ func TestDatabaseFailureIsA500(t *testing.T) {
 func TestOptionsArePassedThrough(t *testing.T) {
 	h := newTestHandler(t, true)
 
-	resp := send(t, h.AuthHandler, call{path: loginBeginPath})
+	resp := send(t, h.Handlers, call{path: loginBeginPath})
 
 	var out struct {
 		Options json.RawMessage `json:"options"`
@@ -349,4 +355,119 @@ func TestOptionsArePassedThrough(t *testing.T) {
 
 	data(t, resp, &out)
 	assert.JSONEq(t, `{"publicKey":{"challenge":"1"}}`, string(out.Options))
+}
+
+func TestBadBodiesAreRefused(t *testing.T) {
+	h := newTestHandler(t, true)
+	user := signUp(t, h)
+
+	bodies := []struct{ contentType, body string }{
+		{"", ""},
+		{"application/json", ""},
+		{"application/json", "{"},
+		{"application/json", "null"},
+		{"application/json", "[]"},
+		{"application/json", `"text"`},
+		{"application/json", "{}"},
+		{"application/json", `{"challengeToken":1,"recoveryCode":1,"addPasskeyToken":1,"name":1}`},
+		{"text/plain", "{}"},
+		{"application/x-www-form-urlencoded", "challengeToken=a&credential=b&recoveryCode=c&addPasskeyToken=d"},
+		{"application/xml", "<a></a>"},
+		{"multipart/form-data", "x"},
+	}
+
+	for _, path := range []string{registerBeginPath, registerFinishPath, loginFinishPath, recoveryBeginPath, addBeginPath, addFinishPath} {
+		for _, in := range bodies {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(in.body))
+			req.Header.Set(middleware.UserIDHeader, user.UserID)
+
+			if in.contentType != "" {
+				req.Header.Set("Content-Type", in.contentType)
+			}
+
+			resp, err := newApp(h.Handlers).Test(req)
+			require.NoError(t, err)
+			assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnauthorized}, resp.StatusCode,
+				"%s %q %q", path, in.contentType, in.body)
+		}
+	}
+
+	assert.Len(t, listPasskeys(t, h, user.UserID), 1)
+}
+
+func TestRecoveryWebKeepsTheRefreshTokenInTheCookie(t *testing.T) {
+	h := newTestHandler(t, true)
+	user := signUp(t, h)
+	challenge := begin(t, h, call{path: recoveryBeginPath, body: `{"recoveryCode":"` + user.RecoveryCode + `"}`})
+
+	resp := send(t, h.Handlers, call{path: registerFinishPath, body: finishBody(t, challenge, domaintest.Response{ID: "new"}), web: true})
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
+	cookie := refreshCookieOf(t, resp)
+	require.NotNil(t, cookie)
+	assert.True(t, cookie.HttpOnly)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), `"refreshToken"`)
+	assert.NotContains(t, string(body), cookie.Value)
+}
+
+func TestRemovePasskeyWithoutTheTokenHeader(t *testing.T) {
+	h := newTestHandler(t, true)
+	user := signUp(t, h)
+	require.Equal(t, http.StatusCreated, addPasskey(t, h, user.UserID, "laptop").StatusCode)
+	id := listPasskeys(t, h, user.UserID)[0].ID
+
+	resp := send(t, h.Handlers, call{method: http.MethodDelete, path: passkeysPath + "/" + id, userID: user.UserID})
+
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.Len(t, listPasskeys(t, h, user.UserID), 2)
+}
+
+// Neither a log line nor a refusal may repeat what the caller sent as proof.
+func TestSecretsStayOutOfLogsAndErrors(t *testing.T) {
+	h := newTestHandler(t, true)
+	user := signUp(t, h)
+	core, logs := observer.New(zapcore.DebugLevel)
+	app := fiber.New()
+	app.Use(middleware.Logging(zap.New(core), middleware.LogFull))
+	RegisterRoutes(app, h.Handlers)
+
+	const secret = "s3cretvalue"
+
+	for _, in := range []struct{ method, path, body string }{
+		{http.MethodPost, registerFinishPath, `{"challengeToken":"` + secret + `","credential":{"id":"` + secret + `"}}`},
+		{http.MethodPost, loginFinishPath, `{"challengeToken":"` + secret + `","credential":"` + secret + `"}`},
+		{http.MethodPost, loginFinishPath, `{"challengeToken":"` + secret + `"`},
+		{http.MethodPost, recoveryBeginPath, `{"recoveryCode":"` + secret + `"}`},
+		{http.MethodPost, recoveryBeginPath, `{"RECOVERYCODE":"` + secret + `"}`},
+		{http.MethodPost, recoveryBeginPath, `{"recoveryCode":{"code":"` + secret + `"}}`},
+		{http.MethodPost, addBeginPath, `{"addPasskeyToken":"` + secret + `"}`},
+		{http.MethodPost, addFinishPath, `{"challengeToken":"` + secret + `","credential":["` + secret + `"]}`},
+		{http.MethodDelete, passkeysPath + "/x", ""},
+	} {
+		req := httptest.NewRequest(in.method, in.path, strings.NewReader(in.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(middleware.UserIDHeader, user.UserID)
+		req.Header.Set(api.AddPasskeyTokenHeader, secret)
+
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest, in.path)
+		assert.NotContains(t, string(body), secret, in.path)
+	}
+
+	require.NotZero(t, logs.Len())
+
+	encoder := zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig())
+
+	for _, entry := range logs.All() {
+		line, err := encoder.EncodeEntry(entry.Entry, entry.Context)
+		require.NoError(t, err)
+		assert.NotContains(t, line.String(), secret)
+	}
 }

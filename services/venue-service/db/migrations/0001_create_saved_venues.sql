@@ -1,3 +1,4 @@
+-- 0001_create_saved_venues.sql
 -- Venue favorites saved by squad members, with a snapshot of the venue's
 -- display fields so the list renders without a provider call.
 

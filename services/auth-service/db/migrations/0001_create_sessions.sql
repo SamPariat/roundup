@@ -5,7 +5,7 @@
 -- Only SHA-256 hashes of refresh tokens are stored.
 
 -- +goose Up
-CREATE TABLE sessions
+CREATE TABLE IF NOT EXISTS sessions
 (
     id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id    UUID        NOT NULL,
@@ -14,9 +14,9 @@ CREATE TABLE sessions
 );
 
 -- Log out everywhere, recovery and account deletion revoke by user.
-CREATE INDEX idx_sessions_user ON sessions (user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
 
-CREATE TABLE refresh_tokens
+CREATE TABLE IF NOT EXISTS refresh_tokens
 (
     id         BIGSERIAL   PRIMARY KEY,
     session_id UUID        NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -28,8 +28,8 @@ CREATE TABLE refresh_tokens
 );
 
 -- Deletes a session's expired tokens, and serves the cascade from sessions.
-CREATE INDEX idx_refresh_tokens_session ON refresh_tokens (session_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session ON refresh_tokens (session_id);
 
 -- +goose Down
-DROP TABLE refresh_tokens;
-DROP TABLE sessions;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS sessions;

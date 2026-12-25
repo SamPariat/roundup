@@ -4,7 +4,7 @@
 -- transactions lock to take turns on the account.
 
 -- +goose Up
-CREATE TABLE recovery_codes
+CREATE TABLE IF NOT EXISTS recovery_codes
 (
     -- One code per user.
     user_id    UUID        PRIMARY KEY,
@@ -14,4 +14,4 @@ CREATE TABLE recovery_codes
 );
 
 -- +goose Down
-DROP TABLE recovery_codes;
+DROP TABLE IF EXISTS recovery_codes;

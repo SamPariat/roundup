@@ -270,6 +270,8 @@ func removeAccess(ctx context.Context, q *db.Queries, uid uuid.UUID) error {
 	return q.RevokeUserSessions(ctx, uid)
 }
 
+// createPasskey stores credential, or returns ErrPasskeyRegistered if it already
+// is.
 func createPasskey(ctx context.Context, q *db.Queries, uid uuid.UUID, credential domain.Credential) (db.Passkey, error) {
 	row, err := q.CreatePasskey(ctx, db.CreatePasskeyParams{CredentialID: credential.ID, UserID: uid, Credential: credential.Data})
 	if postgres.IsUniqueViolation(err) {
@@ -279,6 +281,7 @@ func createPasskey(ctx context.Context, q *db.Queries, uid uuid.UUID, credential
 	return row, err
 }
 
+// toPasskey maps a database row to the domain type.
 func toPasskey(row db.Passkey) domain.Passkey {
 	return domain.Passkey{
 		ID:         row.ID.String(),
@@ -288,6 +291,8 @@ func toPasskey(row db.Passkey) domain.Passkey {
 	}
 }
 
+// parseUserID parses an ID the gateway or a stored row vouches for, so a bad one
+// is a server error.
 func parseUserID(userID string) (uuid.UUID, error) {
 	uid, err := uuid.Parse(userID)
 	if err != nil {
@@ -297,6 +302,7 @@ func parseUserID(userID string) (uuid.UUID, error) {
 	return uid, nil
 }
 
+// timePtr returns the time, or nil for NULL.
 func timePtr(ts pgtype.Timestamptz) *time.Time {
 	if !ts.Valid {
 		return nil

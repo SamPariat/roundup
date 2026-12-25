@@ -53,7 +53,8 @@ func main() {
 	server.Health(app, log, map[string]server.Check{"postgres": pool.Ping})
 	server.Metrics(app)
 	transporthttp.RegisterRoutes(app, &transporthttp.Handlers{
-		Auth: transporthttp.NewAuthHandler(passkeyUC, tokenUC, cfg.CookieSecure),
+		Auth:     transporthttp.NewAuthHandler(tokenUC, cfg.CookieSecure),
+		Passkeys: transporthttp.NewPasskeyHandler(passkeyUC, cfg.CookieSecure),
 	})
 
 	log.Info("starting "+api.AuthService, zap.String("env", cfg.Env), zap.String("port", cfg.Port))

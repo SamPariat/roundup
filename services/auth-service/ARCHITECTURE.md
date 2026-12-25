@@ -16,8 +16,8 @@ Users themselves (username, name) live in user-service; auth-service holds only 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │  TRANSPORT   internal/transport/http/                            │
-│  AuthHandler: passkeys, recovery, refresh, logout, sessions,     │
-│  internal revoke                                                 │
+│  PasskeyHandler: signup, login, recovery, passkeys, internal     │
+│  revoke · AuthHandler: refresh, logout, sessions                 │
 └──────────────────────────┬───────────────────────────────────────┘
                            ▼
 ┌──────────────────────────────────────────────────────────────────┐

@@ -11,23 +11,21 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// AuthHandler handles HTTP requests for passkeys, recovery, refresh, and
-// logout. Signing up, logging in and recovering are public, since they are how
-// a client gets a token in the first place.
+// AuthHandler handles HTTP requests for refresh, logout, and logging out
+// everywhere.
 //
 // Web clients (X-Client: web) keep the refresh token in an httpOnly cookie
 // instead of the response body; every other client gets it in the body.
 type AuthHandler struct {
-	passkeys     *application.PasskeyUseCase
 	tokens       *application.TokenUseCase
 	cookieSecure bool
 }
 
-// NewAuthHandler constructs an AuthHandler with the given use cases.
+// NewAuthHandler constructs an AuthHandler with the given use case.
 // cookieSecure sets the Secure attribute of the web refresh cookie; it is
 // false only for plain-http local development.
-func NewAuthHandler(passkeys *application.PasskeyUseCase, tokens *application.TokenUseCase, cookieSecure bool) *AuthHandler {
-	return &AuthHandler{passkeys: passkeys, tokens: tokens, cookieSecure: cookieSecure}
+func NewAuthHandler(tokens *application.TokenUseCase, cookieSecure bool) *AuthHandler {
+	return &AuthHandler{tokens: tokens, cookieSecure: cookieSecure}
 }
 
 // Refresh handles POST /api/v1/auth/refresh. The refresh token comes from the
@@ -44,7 +42,7 @@ func (h *AuthHandler) Refresh(c fiber.Ctx) error {
 	}
 
 	res := dtos.TokenPairToResponse(pair)
-	h.moveRefreshTokenToCookie(c, &res)
+	moveRefreshTokenToCookie(c, &res, h.cookieSecure)
 
 	return c.Status(fiber.StatusOK).JSON(response.OK(res))
 }
@@ -82,17 +80,6 @@ func (h *AuthHandler) LogoutAll(c fiber.Ctx) error {
 	}
 
 	return c.SendStatus(fiber.StatusNoContent)
-}
-
-// moveRefreshTokenToCookie hands a web client its refresh token as the httpOnly
-// cookie and takes it out of the response body. Other clients keep it in the body.
-func (h *AuthHandler) moveRefreshTokenToCookie(c fiber.Ctx, pair *dtos.TokenPairResponse) {
-	if !isWebClient(c) {
-		return
-	}
-
-	c.Cookie(refreshCookie(pair.RefreshToken, pair.RefreshTokenExpiresAt, h.cookieSecure))
-	pair.RefreshToken = ""
 }
 
 // errMissingRefreshToken is returned when a request carries no refresh token

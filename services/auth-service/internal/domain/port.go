@@ -39,43 +39,6 @@ type ChallengeRepository interface {
 	Find(ctx context.Context, tokenHash []byte) (*Challenge, error)
 }
 
-// NewAccount is what a finished signup stores.
-type NewAccount struct {
-	ChallengeHash []byte
-	UserID        string
-	Credential    Credential
-	CodeHash      []byte
-	Session       NewSession
-}
-
-// Login is what a finished passkey login stores.
-type Login struct {
-	ChallengeHash []byte
-	UserID        string
-	Credential    Credential
-	Session       NewSession
-	AddTokenHash  []byte
-	AddToken      Challenge
-}
-
-// Recovery is what a finished recovery stores.
-type Recovery struct {
-	ChallengeHash []byte
-	UserID        string
-	OldCodeHash   []byte
-	NewCodeHash   []byte
-	Credential    Credential
-	Session       NewSession
-}
-
-// PasskeyAddition is what a finished add stores.
-type PasskeyAddition struct {
-	ChallengeHash []byte
-	AddTokenHash  []byte
-	UserID        string
-	Credential    Credential
-}
-
 // AccountRepository stores what can log in to an account: passkeys, the
 // recovery code and, when one of those proves who the user is, sessions.
 //
@@ -122,18 +85,6 @@ type AccountRepository interface {
 	// every session. Repeating it is not an error.
 	Revoke(ctx context.Context, userID string) error
 }
-
-// Ceremony is one begun WebAuthn ceremony.
-type Ceremony struct {
-	// Options is what the client passes to its passkey API.
-	Options json.RawMessage
-
-	// State is what finishing the ceremony checks the response against.
-	State json.RawMessage
-}
-
-// CredentialLookup returns the Credential data of every passkey userID has.
-type CredentialLookup func(userID string) ([]json.RawMessage, error)
 
 // PasskeyAuthenticator runs WebAuthn ceremonies. Implemented by
 // adapters/webauthn. Responses are the client's PublicKeyCredential JSON.

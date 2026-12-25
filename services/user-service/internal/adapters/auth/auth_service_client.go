@@ -53,6 +53,7 @@ func (c *AuthServiceClient) Revoke(ctx context.Context, userID string) error {
 	return nil
 }
 
+// unavailable wraps ErrAuthServiceUnavailable with what went wrong.
 func unavailable(detail string) error {
 	return domainerr.New(domain.ErrAuthServiceUnavailable, detail)
 }

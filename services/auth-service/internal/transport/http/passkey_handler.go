@@ -1,6 +1,7 @@
 package http
 
 import (
+	"github.com/SamPariat/roundup/services/auth-service/internal/application"
 	"github.com/SamPariat/roundup/services/auth-service/internal/transport/http/dtos"
 	"github.com/SamPariat/roundup/shared/api"
 	"github.com/SamPariat/roundup/shared/middleware"
@@ -9,8 +10,22 @@ import (
 	"github.com/google/uuid"
 )
 
+// PasskeyHandler handles HTTP requests for signup, login, recovery, and managing
+// passkeys. Signing up, logging in and recovering are public, since they are how
+// a client gets a token in the first place.
+type PasskeyHandler struct {
+	passkeys     *application.PasskeyUseCase
+	cookieSecure bool
+}
+
+// NewPasskeyHandler constructs a PasskeyHandler with the given use case.
+// cookieSecure is the same as for NewAuthHandler.
+func NewPasskeyHandler(passkeys *application.PasskeyUseCase, cookieSecure bool) *PasskeyHandler {
+	return &PasskeyHandler{passkeys: passkeys, cookieSecure: cookieSecure}
+}
+
 // BeginRegistration handles POST /api/v1/auth/passkeys/register/begin.
-func (h *AuthHandler) BeginRegistration(c fiber.Ctx) error {
+func (h *PasskeyHandler) BeginRegistration(c fiber.Ctx) error {
 	var req dtos.BeginRegistrationRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
@@ -26,7 +41,7 @@ func (h *AuthHandler) BeginRegistration(c fiber.Ctx) error {
 
 // FinishRegistration handles POST /api/v1/auth/passkeys/register/finish, which
 // ends both a signup and a recovery.
-func (h *AuthHandler) FinishRegistration(c fiber.Ctx) error {
+func (h *PasskeyHandler) FinishRegistration(c fiber.Ctx) error {
 	var req dtos.FinishPasskeyRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
@@ -38,13 +53,13 @@ func (h *AuthHandler) FinishRegistration(c fiber.Ctx) error {
 	}
 
 	signup := dtos.SignupToResponse(result)
-	h.moveRefreshTokenToCookie(c, &signup.TokenPairResponse)
+	moveRefreshTokenToCookie(c, &signup.TokenPairResponse, h.cookieSecure)
 
 	return c.Status(fiber.StatusCreated).JSON(response.OK(signup))
 }
 
 // BeginLogin handles POST /api/v1/auth/passkeys/login/begin.
-func (h *AuthHandler) BeginLogin(c fiber.Ctx) error {
+func (h *PasskeyHandler) BeginLogin(c fiber.Ctx) error {
 	challenge, err := h.passkeys.BeginLogin(c.Context())
 	if err != nil {
 		return response.Error(c, authErrorStatus(err), err)
@@ -54,7 +69,7 @@ func (h *AuthHandler) BeginLogin(c fiber.Ctx) error {
 }
 
 // FinishLogin handles POST /api/v1/auth/passkeys/login/finish.
-func (h *AuthHandler) FinishLogin(c fiber.Ctx) error {
+func (h *PasskeyHandler) FinishLogin(c fiber.Ctx) error {
 	var req dtos.FinishPasskeyRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
@@ -66,13 +81,13 @@ func (h *AuthHandler) FinishLogin(c fiber.Ctx) error {
 	}
 
 	login := dtos.LoginToResponse(result)
-	h.moveRefreshTokenToCookie(c, &login.TokenPairResponse)
+	moveRefreshTokenToCookie(c, &login.TokenPairResponse, h.cookieSecure)
 
 	return c.Status(fiber.StatusOK).JSON(response.OK(login))
 }
 
 // BeginRecovery handles POST /api/v1/auth/recovery/begin.
-func (h *AuthHandler) BeginRecovery(c fiber.Ctx) error {
+func (h *PasskeyHandler) BeginRecovery(c fiber.Ctx) error {
 	var req dtos.BeginRecoveryRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
@@ -87,7 +102,7 @@ func (h *AuthHandler) BeginRecovery(c fiber.Ctx) error {
 }
 
 // BeginAddPasskey handles POST /api/v1/auth/passkeys/add/begin.
-func (h *AuthHandler) BeginAddPasskey(c fiber.Ctx) error {
+func (h *PasskeyHandler) BeginAddPasskey(c fiber.Ctx) error {
 	var req dtos.BeginAddPasskeyRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
@@ -102,7 +117,7 @@ func (h *AuthHandler) BeginAddPasskey(c fiber.Ctx) error {
 }
 
 // FinishAddPasskey handles POST /api/v1/auth/passkeys/add/finish.
-func (h *AuthHandler) FinishAddPasskey(c fiber.Ctx) error {
+func (h *PasskeyHandler) FinishAddPasskey(c fiber.Ctx) error {
 	var req dtos.FinishPasskeyRequest
 	if err := c.Bind().Body(&req); err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)
@@ -117,7 +132,7 @@ func (h *AuthHandler) FinishAddPasskey(c fiber.Ctx) error {
 }
 
 // ListPasskeys handles GET /api/v1/auth/passkeys.
-func (h *AuthHandler) ListPasskeys(c fiber.Ctx) error {
+func (h *PasskeyHandler) ListPasskeys(c fiber.Ctx) error {
 	passkeys, err := h.passkeys.List(c.Context(), middleware.UserIDFrom(c))
 	if err != nil {
 		return response.Error(c, authErrorStatus(err), err)
@@ -127,7 +142,7 @@ func (h *AuthHandler) ListPasskeys(c fiber.Ctx) error {
 }
 
 // RemovePasskey handles DELETE /api/v1/auth/passkeys/:passkeyID.
-func (h *AuthHandler) RemovePasskey(c fiber.Ctx) error {
+func (h *PasskeyHandler) RemovePasskey(c fiber.Ctx) error {
 	err := h.passkeys.Remove(c.Context(), middleware.UserIDFrom(c), c.Params("passkeyID"), c.Get(api.AddPasskeyTokenHeader))
 	if err != nil {
 		return response.Error(c, authErrorStatus(err), err)
@@ -138,7 +153,7 @@ func (h *AuthHandler) RemovePasskey(c fiber.Ctx) error {
 
 // RevokeUser handles POST /internal/v1/users/:userID/revoke, which
 // user-service calls when an account is deleted.
-func (h *AuthHandler) RevokeUser(c fiber.Ctx) error {
+func (h *PasskeyHandler) RevokeUser(c fiber.Ctx) error {
 	userID, err := uuid.Parse(c.Params("userID"))
 	if err != nil {
 		return response.Error(c, fiber.StatusBadRequest, err)

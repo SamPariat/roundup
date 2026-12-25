@@ -3,7 +3,7 @@
 -- row is used up by deleting it, so it can only be used once.
 
 -- +goose Up
-CREATE TABLE webauthn_challenges
+CREATE TABLE IF NOT EXISTS webauthn_challenges
 (
     -- One lookup per finish or add-passkey token.
     token_hash BYTEA       PRIMARY KEY,
@@ -17,7 +17,7 @@ CREATE TABLE webauthn_challenges
 );
 
 -- Expired rows are deleted when a challenge is created, so no cron is needed.
-CREATE INDEX idx_webauthn_challenges_expires ON webauthn_challenges (expires_at);
+CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_expires ON webauthn_challenges (expires_at);
 
 -- +goose Down
-DROP TABLE webauthn_challenges;
+DROP TABLE IF EXISTS webauthn_challenges;

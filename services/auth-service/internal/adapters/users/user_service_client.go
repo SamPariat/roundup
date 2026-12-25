@@ -23,9 +23,14 @@ const requestTimeout = 3 * time.Second
 
 // profile is the part of user-service's user we read.
 type profile struct {
-	ID       string `json:"id"`
+	// ID is the user's UUID.
+	ID string `json:"id"`
+
+	// Username is how other users find them.
 	Username string `json:"username"`
-	Name     string `json:"name"`
+
+	// Name is shown to other users.
+	Name string `json:"name"`
 }
 
 // UserServiceClient implements domain.UserDirectory by calling user-service
@@ -118,6 +123,7 @@ func (c *UserServiceClient) get(ctx context.Context, path, userID string, out an
 	return nil
 }
 
+// unavailable wraps ErrUserServiceUnavailable with what went wrong.
 func unavailable(detail string) error {
 	return domainerr.New(domain.ErrUserServiceUnavailable, detail)
 }

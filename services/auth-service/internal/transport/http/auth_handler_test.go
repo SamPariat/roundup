@@ -29,7 +29,7 @@ type call struct {
 	header     map[string]string
 }
 
-func send(t *testing.T, h *AuthHandler, in call) *http.Response {
+func send(t *testing.T, h *Handlers, in call) *http.Response {
 	t.Helper()
 
 	app := newApp(h)
@@ -89,17 +89,17 @@ func refreshCookieOf(t *testing.T, resp *http.Response) *http.Cookie {
 	return nil
 }
 
-func newApp(h *AuthHandler) *fiber.App {
+func newApp(h *Handlers) *fiber.App {
 	app := fiber.New()
-	RegisterRoutes(app, &Handlers{Auth: h})
+	RegisterRoutes(app, h)
 
 	return app
 }
 
-// testAuth is the handler on the real use cases over the in-memory fakes, the
+// testAuth is the handlers on the real use cases over the in-memory fakes, the
 // same way cmd/main.go wires the Postgres adapters.
 type testAuth struct {
-	*AuthHandler
+	*Handlers
 
 	accounts *domaintest.Accounts
 	users    *domaintest.UserDirectory
@@ -117,9 +117,12 @@ func newTestHandler(t *testing.T, secure bool) *testAuth {
 	passkeys := application.NewPasskeyUseCase(accounts, accounts, users, &domaintest.Passkeys{}, issuer)
 
 	return &testAuth{
-		AuthHandler: NewAuthHandler(passkeys, application.NewTokenUseCase(sessions, issuer), secure),
-		accounts:    accounts,
-		users:       users,
+		Handlers: &Handlers{
+			Auth:     NewAuthHandler(application.NewTokenUseCase(sessions, issuer), secure),
+			Passkeys: NewPasskeyHandler(passkeys, secure),
+		},
+		accounts: accounts,
+		users:    users,
 	}
 }
 
@@ -155,7 +158,7 @@ func data(t *testing.T, resp *http.Response, out any) {
 func begin(t *testing.T, h *testAuth, in call) string {
 	t.Helper()
 
-	resp := send(t, h.AuthHandler, in)
+	resp := send(t, h.Handlers, in)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	var challenge struct {
@@ -192,7 +195,7 @@ func signupBody(t *testing.T, h *testAuth, username, credentialID string) string
 func signUp(t *testing.T, h *testAuth) account {
 	t.Helper()
 
-	resp := send(t, h.AuthHandler, call{path: registerFinishPath, body: signupBody(t, h, "asha", "phone")})
+	resp := send(t, h.Handlers, call{path: registerFinishPath, body: signupBody(t, h, "asha", "phone")})
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 
 	var got account
@@ -223,7 +226,7 @@ func TestRefreshNativeUsesBodyAndReturnsTokenInBody(t *testing.T) {
 	h := newTestHandler(t, true)
 	token := login(t, h)
 
-	resp := send(t, h.AuthHandler, call{path: refreshPath, body: refreshBody(token)})
+	resp := send(t, h.Handlers, call{path: refreshPath, body: refreshBody(token)})
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	_, refresh, _ := tokens(t, resp)
@@ -236,7 +239,7 @@ func TestRefreshWebReadsCookieAndRotatesIt(t *testing.T) {
 	h := newTestHandler(t, true)
 	token := login(t, h)
 
-	resp := send(t, h.AuthHandler, call{path: refreshPath, web: true, cookie: token})
+	resp := send(t, h.Handlers, call{path: refreshPath, web: true, cookie: token})
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -256,7 +259,7 @@ func TestRefreshBodyTokenWinsOverCookie(t *testing.T) {
 	h := newTestHandler(t, true)
 	token := login(t, h)
 
-	resp := send(t, h.AuthHandler, call{path: refreshPath, body: refreshBody(token), web: true, cookie: "stale"})
+	resp := send(t, h.Handlers, call{path: refreshPath, body: refreshBody(token), web: true, cookie: "stale"})
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "the stale cookie would have been a 401")
 }
@@ -275,7 +278,7 @@ func TestRefreshWithoutAnyTokenIsBadRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newTestHandler(t, true)
 
-			resp := send(t, h.AuthHandler, tt.in)
+			resp := send(t, h.Handlers, tt.in)
 
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -285,7 +288,7 @@ func TestRefreshWithoutAnyTokenIsBadRequest(t *testing.T) {
 func TestRefreshWithBadCookieIsUnauthorized(t *testing.T) {
 	h := newTestHandler(t, true)
 
-	resp := send(t, h.AuthHandler, call{path: refreshPath, web: true, cookie: "stale"})
+	resp := send(t, h.Handlers, call{path: refreshPath, web: true, cookie: "stale"})
 
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
@@ -294,17 +297,17 @@ func TestLogoutWebClearsCookieOnSuccess(t *testing.T) {
 	h := newTestHandler(t, true)
 	token := login(t, h)
 
-	resp := send(t, h.AuthHandler, call{path: logoutPath, web: true, cookie: token})
+	resp := send(t, h.Handlers, call{path: logoutPath, web: true, cookie: token})
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assertCookieCleared(t, resp)
-	assertLoggedOut(t, h.AuthHandler, token)
+	assertLoggedOut(t, h.Handlers, token)
 }
 
 func TestLogoutWebClearsCookieOnUnauthorized(t *testing.T) {
 	h := newTestHandler(t, true)
 
-	resp := send(t, h.AuthHandler, call{path: logoutPath, web: true, cookie: "stale"})
+	resp := send(t, h.Handlers, call{path: logoutPath, web: true, cookie: "stale"})
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assertCookieCleared(t, resp)
@@ -313,7 +316,7 @@ func TestLogoutWebClearsCookieOnUnauthorized(t *testing.T) {
 func TestLogoutWebClearsCookieWhenNothingWasSent(t *testing.T) {
 	h := newTestHandler(t, true)
 
-	resp := send(t, h.AuthHandler, call{path: logoutPath, web: true})
+	resp := send(t, h.Handlers, call{path: logoutPath, web: true})
 
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assertCookieCleared(t, resp)
@@ -323,11 +326,11 @@ func TestLogoutNativeUsesBodyAndSetsNoCookie(t *testing.T) {
 	h := newTestHandler(t, true)
 	token := login(t, h)
 
-	resp := send(t, h.AuthHandler, call{path: logoutPath, body: refreshBody(token)})
+	resp := send(t, h.Handlers, call{path: logoutPath, body: refreshBody(token)})
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Nil(t, refreshCookieOf(t, resp))
-	assertLoggedOut(t, h.AuthHandler, token)
+	assertLoggedOut(t, h.Handlers, token)
 }
 
 func logoutAll(web bool, userID string) call {
@@ -339,25 +342,25 @@ func TestLogoutAllEndsEverySession(t *testing.T) {
 	user := signUp(t, h)
 	first := user.RefreshToken
 
-	resp := send(t, h.AuthHandler, call{path: loginFinishPath, body: loginBody(t, h, user.UserID, "phone")})
+	resp := send(t, h.Handlers, call{path: loginFinishPath, body: loginBody(t, h, user.UserID, "phone")})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	_, second, _ := tokens(t, resp)
 
-	resp = send(t, h.AuthHandler, logoutAll(false, user.UserID))
+	resp = send(t, h.Handlers, logoutAll(false, user.UserID))
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Nil(t, refreshCookieOf(t, resp))
-	assertLoggedOut(t, h.AuthHandler, first)
-	assertLoggedOut(t, h.AuthHandler, second)
+	assertLoggedOut(t, h.Handlers, first)
+	assertLoggedOut(t, h.Handlers, second)
 
-	resp = send(t, h.AuthHandler, logoutAll(false, user.UserID))
+	resp = send(t, h.Handlers, logoutAll(false, user.UserID))
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode, "logging out twice is not an error")
 }
 
 func TestLogoutAllWebClearsCookie(t *testing.T) {
 	h := newTestHandler(t, true)
 
-	resp := send(t, h.AuthHandler, logoutAll(true, domaintest.UserID))
+	resp := send(t, h.Handlers, logoutAll(true, domaintest.UserID))
 
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assertCookieCleared(t, resp)
@@ -367,16 +370,16 @@ func TestLogoutAllWithoutUserIDIsUnauthorized(t *testing.T) {
 	h := newTestHandler(t, true)
 	token := login(t, h)
 
-	resp := send(t, h.AuthHandler, logoutAll(false, ""))
+	resp := send(t, h.Handlers, logoutAll(false, ""))
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
-	resp = send(t, h.AuthHandler, call{path: refreshPath, body: refreshBody(token)})
+	resp = send(t, h.Handlers, call{path: refreshPath, body: refreshBody(token)})
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "nothing was revoked")
 }
 
 // assertLoggedOut checks the session is over: its refresh token no longer works.
-func assertLoggedOut(t *testing.T, h *AuthHandler, token string) {
+func assertLoggedOut(t *testing.T, h *Handlers, token string) {
 	t.Helper()
 
 	resp := send(t, h, call{path: refreshPath, body: refreshBody(token)})
@@ -413,7 +416,7 @@ func TestLogoutAllFailureKeepsTheCookieAndCanBeRetried(t *testing.T) {
 	_, priv := domaintest.NewKeys(t)
 	repo := &brokenRevokeRepo{SessionRepository: domaintest.NewSessionRepo(&domaintest.Clock{T: time.Now()}), down: true}
 	issuer := application.NewTokenIssuer(priv, 5*time.Minute, 720*time.Hour, 2160*time.Hour)
-	h := NewAuthHandler(nil, application.NewTokenUseCase(repo, issuer), true)
+	h := &Handlers{Auth: NewAuthHandler(application.NewTokenUseCase(repo, issuer), true)}
 
 	resp := send(t, h, logoutAll(true, domaintest.UserID))
 
@@ -451,7 +454,7 @@ func TestAuthRoutesRejectBadBodies(t *testing.T) {
 			t.Run(path+"/"+name, func(t *testing.T) {
 				h := newTestHandler(t, true)
 
-				resp := send(t, h.AuthHandler, call{path: path, body: body, userID: domaintest.UserID})
+				resp := send(t, h.Handlers, call{path: path, body: body, userID: domaintest.UserID})
 
 				assert.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest)
 				assert.Less(t, resp.StatusCode, http.StatusInternalServerError)

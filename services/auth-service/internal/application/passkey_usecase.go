@@ -128,6 +128,7 @@ func (u *PasskeyUseCase) FinishRegistration(ctx context.Context, token string, r
 	return &domain.SignupResult{TokenPair: *pair, UserID: challenge.UserID, RecoveryCode: code}, nil
 }
 
+// createAccount creates the user in user-service, then stores the account.
 func (u *PasskeyUseCase) createAccount(ctx context.Context, challenge *domain.Challenge, account domain.NewAccount) error {
 	user := domain.User{ID: account.UserID, Username: challenge.Data.Username, Name: challenge.Data.Name}
 	if err := u.users.CreateUser(ctx, user); err != nil {
@@ -293,6 +294,7 @@ func (u *PasskeyUseCase) RevokeAccount(ctx context.Context, userID string) error
 	return u.accounts.Revoke(ctx, userID)
 }
 
+// info describes p to its owner.
 func (u *PasskeyUseCase) info(p domain.Passkey) domain.PasskeyInfo {
 	return domain.PasskeyInfo{
 		ID:         p.ID,
@@ -302,6 +304,7 @@ func (u *PasskeyUseCase) info(p domain.Passkey) domain.PasskeyInfo {
 	}
 }
 
+// credentialsOf returns the Credential data of userID's passkeys.
 func (u *PasskeyUseCase) credentialsOf(ctx context.Context, userID string) ([]json.RawMessage, error) {
 	passkeys, err := u.accounts.Passkeys(ctx, userID)
 	if err != nil {

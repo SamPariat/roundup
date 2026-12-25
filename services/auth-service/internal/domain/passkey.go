@@ -26,6 +26,18 @@ type Credential struct {
 	Data json.RawMessage
 }
 
+// CredentialLookup returns the Credential data of every passkey userID has.
+type CredentialLookup func(userID string) ([]json.RawMessage, error)
+
+// Ceremony is one begun WebAuthn ceremony.
+type Ceremony struct {
+	// Options is what the client passes to its passkey API.
+	Options json.RawMessage
+
+	// State is what finishing the ceremony checks the response against.
+	State json.RawMessage
+}
+
 // Passkey is one stored passkey of a user.
 type Passkey struct {
 	// ID is the database-assigned UUID that clients name it by.

@@ -274,6 +274,7 @@ func ceremony(options any, session *lib.SessionData) (*domain.Ceremony, error) {
 	return &domain.Ceremony{Options: encodedOptions, State: state}, nil
 }
 
+// decodeState reads the state ceremony stored.
 func decodeState(state json.RawMessage) (lib.SessionData, error) {
 	var session lib.SessionData
 	if err := json.Unmarshal(state, &session); err != nil {
@@ -299,6 +300,7 @@ func encodeCredential(credential *lib.Credential) (*domain.Credential, error) {
 	return &domain.Credential{ID: credential.ID, Data: data}, nil
 }
 
+// decodeCredentials reads the records encodeCredential made.
 func decodeCredentials(data []json.RawMessage) ([]lib.Credential, error) {
 	credentials := make([]lib.Credential, len(data))
 
