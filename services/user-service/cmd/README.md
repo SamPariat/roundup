@@ -8,8 +8,8 @@ This file is responsible for **wiring only** — it contains no business logic. 
 
 1. Load configuration from environment variables via `internal/config`
 2. Open the PostgreSQL connection pool via `shared/postgres`
-3. Instantiate the driven adapter (Postgres repository)
-4. Inject it into the use-cases (application layer)
+3. Instantiate the driven adapters (Postgres repositories, auth-service client)
+4. Inject them into the use-cases (application layer)
 5. Inject the use-cases into the driving adapters (HTTP handlers)
 6. Register shared middleware (`RequestID`, `Logging`) and start the Fiber HTTP server
 

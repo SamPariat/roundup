@@ -21,7 +21,7 @@ var firstPage = pagination.Page{Limit: pagination.DefaultLimit}
 type squadFixture struct {
 	users  *PostgresUserRepository
 	squads *PostgresSquadRepository
-	phones int
+	count  int
 }
 
 func newSquadFixture(t *testing.T) *squadFixture {
@@ -32,13 +32,13 @@ func newSquadFixture(t *testing.T) *squadFixture {
 	return &squadFixture{users: NewPostgresUserRepository(pool), squads: NewPostgresSquadRepository(pool)}
 }
 
-// user creates a user with a fresh phone number.
+// user creates a user with a fresh username.
 func (f *squadFixture) user(t *testing.T) string {
 	t.Helper()
 
-	f.phones++
+	f.count++
 
-	return mustCreateUser(t, f.users, fmt.Sprintf("+9198765%05d", f.phones)).ID
+	return mustCreateUser(t, f.users, fmt.Sprintf("user_%d", f.count)).ID
 }
 
 // squad creates a squad whose admin is creator.

@@ -12,12 +12,14 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// StripIdentity removes any X-User-ID the client sent. Upstream services
-// trust that header completely, so only RequireAuth may set it. Mount it
+// StripIdentity removes any X-User-ID or X-Internal-Caller the client sent.
+// Upstream services trust both completely: only RequireAuth may set the first,
+// and only a service calling another directly may send the second. Mount it
 // globally, before any route.
 func StripIdentity() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Request().Header.Del(sharedmw.UserIDHeader)
+		c.Request().Header.Del(sharedmw.InternalCallerHeader)
 
 		return c.Next()
 	}

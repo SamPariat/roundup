@@ -12,18 +12,26 @@ import (
 )
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (phone)
-VALUES ($1)
-RETURNING id, phone, name, avatar_url, deleted_at, created_at, updated_at
+INSERT INTO users (id, username, name)
+VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+RETURNING id, username, name, avatar_url, deleted_at, created_at, updated_at
 `
 
-// Creates a user with just a phone number; the profile is filled in later.
-func (q *Queries) CreateUser(ctx context.Context, phone string) (User, error) {
-	row := q.db.QueryRow(ctx, createUser, phone)
+type CreateUserParams struct {
+	ID       uuid.UUID `json:"id"`
+	Username string    `json:"username"`
+	Name     string    `json:"name"`
+}
+
+// Creates a user. Returns no row if the ID or the username is already used;
+// the constraints decide, so two racing requests cannot both win.
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, createUser, arg.ID, arg.Username, arg.Name)
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.Phone,
+		&i.Username,
 		&i.Name,
 		&i.AvatarUrl,
 		&i.DeletedAt,
@@ -34,7 +42,7 @@ func (q *Queries) CreateUser(ctx context.Context, phone string) (User, error) {
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, phone, name, avatar_url, deleted_at, created_at, updated_at
+SELECT id, username, name, avatar_url, deleted_at, created_at, updated_at
 FROM users
 WHERE id = $1
   AND deleted_at IS NULL
@@ -46,7 +54,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.Phone,
+		&i.Username,
 		&i.Name,
 		&i.AvatarUrl,
 		&i.DeletedAt,
@@ -56,20 +64,19 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 	return i, err
 }
 
-const getUserByPhone = `-- name: GetUserByPhone :one
-SELECT id, phone, name, avatar_url, deleted_at, created_at, updated_at
+const getUserByIDWithDeleted = `-- name: GetUserByIDWithDeleted :one
+SELECT id, username, name, avatar_url, deleted_at, created_at, updated_at
 FROM users
-WHERE phone = $1
-  AND deleted_at IS NULL
+WHERE id = $1
 `
 
-// Returns the active user with this phone number.
-func (q *Queries) GetUserByPhone(ctx context.Context, phone string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByPhone, phone)
+// Returns a user by ID, deleted or not, for retries of a create or a delete.
+func (q *Queries) GetUserByIDWithDeleted(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByIDWithDeleted, id)
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.Phone,
+		&i.Username,
 		&i.Name,
 		&i.AvatarUrl,
 		&i.DeletedAt,
@@ -79,40 +86,39 @@ func (q *Queries) GetUserByPhone(ctx context.Context, phone string) (User, error
 	return i, err
 }
 
-const listUsersByPhones = `-- name: ListUsersByPhones :many
-SELECT id, phone, name, avatar_url, deleted_at, created_at, updated_at
+const getUserByUsername = `-- name: GetUserByUsername :one
+SELECT id, username, name, avatar_url, deleted_at, created_at, updated_at
 FROM users
-WHERE phone = ANY ($1::text[])
+WHERE username = $1
   AND deleted_at IS NULL
 `
 
-// Returns the active users with any of these phone numbers, for contact lookup.
-func (q *Queries) ListUsersByPhones(ctx context.Context, phones []string) ([]User, error) {
-	rows, err := q.db.Query(ctx, listUsersByPhones, phones)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []User
-	for rows.Next() {
-		var i User
-		if err := rows.Scan(
-			&i.ID,
-			&i.Phone,
-			&i.Name,
-			&i.AvatarUrl,
-			&i.DeletedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// Returns the active user with this username.
+func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByUsername, username)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Name,
+		&i.AvatarUrl,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const isUsernameTaken = `-- name: IsUsernameTaken :one
+SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)
+`
+
+// Deleted users count: their usernames are never reused.
+func (q *Queries) IsUsernameTaken(ctx context.Context, username string) (bool, error) {
+	row := q.db.QueryRow(ctx, isUsernameTaken, username)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const softDeleteUser = `-- name: SoftDeleteUser :execrows
@@ -123,7 +129,7 @@ WHERE id = $1
   AND deleted_at IS NULL
 `
 
-// Marks a user deleted. Their phone number becomes free to sign up again.
+// Marks a user deleted. The row stays, so the username is never reused.
 func (q *Queries) SoftDeleteUser(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, softDeleteUser, id)
 	if err != nil {
@@ -139,7 +145,7 @@ SET name       = COALESCE($1, name),
     updated_at = NOW()
 WHERE id = $3
   AND deleted_at IS NULL
-RETURNING id, phone, name, avatar_url, deleted_at, created_at, updated_at
+RETURNING id, username, name, avatar_url, deleted_at, created_at, updated_at
 `
 
 type UpdateUserProfileParams struct {
@@ -154,7 +160,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.Phone,
+		&i.Username,
 		&i.Name,
 		&i.AvatarUrl,
 		&i.DeletedAt,

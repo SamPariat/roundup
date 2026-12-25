@@ -24,6 +24,14 @@ services:
         sync: false
       - key: AUTH__JWT_PRIVATE_KEY
         sync: false
+      # The static site's domain, without a scheme. Changing it breaks every
+      # existing passkey.
+      - key: AUTH__WEBAUTHN_RP_ID
+        sync: false
+      # Comma-separated: the static site's https origin, and one
+      # android:apk-key-hash: per Android signing certificate.
+      - key: AUTH__WEBAUTHN_ORIGINS
+        sync: false
       - key: USER__POSTGRES_DSN
         sync: false
       - key: EVENT__POSTGRES_DSN

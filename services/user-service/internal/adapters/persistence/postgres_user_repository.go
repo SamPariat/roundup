@@ -25,19 +25,30 @@ func NewPostgresUserRepository(pool *pgxpool.Pool) *PostgresUserRepository {
 	return &PostgresUserRepository{queries: db.New(pool)}
 }
 
-// Create inserts a new user. Returns ErrPhoneTaken if an active user already
-// has this phone number.
-func (r *PostgresUserRepository) Create(ctx context.Context, phone string) (*domain.User, error) {
-	row, err := r.queries.CreateUser(ctx, phone)
+// Create inserts the user, or returns the stored one if the ID is already used.
+func (r *PostgresUserRepository) Create(ctx context.Context, cmd domain.CreateUserCommand) (*domain.User, bool, error) {
+	uid, err := uuid.Parse(cmd.ID)
 	if err != nil {
-		if postgres.IsUniqueViolation(err) {
-			return nil, domainerr.New(domain.ErrPhoneTaken, phone)
-		}
-
-		return nil, err
+		return nil, false, domainerr.New(domain.ErrInvalidUserID, cmd.ID)
 	}
 
-	return toDomainUser(row), nil
+	row, err := r.queries.CreateUser(ctx, db.CreateUserParams{ID: uid, Username: cmd.Username, Name: cmd.Name})
+	if err == nil {
+		return toDomainUser(row), true, nil
+	}
+
+	if !postgres.IsNoRows(err) {
+		return nil, false, err
+	}
+
+	// Nothing was inserted: either this ID is a retry, or the username is
+	// another user's. Rows are never removed, so the one in the way is there.
+	row, err = r.queries.GetUserByIDWithDeleted(ctx, uid)
+	if err != nil {
+		return nil, false, postgres.NoRowsAs(err, domain.ErrUsernameTaken, cmd.Username)
+	}
+
+	return toDomainUser(row), false, nil
 }
 
 // GetByID returns the active user with the given ID.
@@ -55,14 +66,37 @@ func (r *PostgresUserRepository) GetByID(ctx context.Context, id string) (*domai
 	return toDomainUser(row), nil
 }
 
-// GetByPhone returns the active user with the given phone number.
-func (r *PostgresUserRepository) GetByPhone(ctx context.Context, phone string) (*domain.User, error) {
-	row, err := r.queries.GetUserByPhone(ctx, phone)
+// GetByUsername returns the active user with the given username.
+func (r *PostgresUserRepository) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
+	row, err := r.queries.GetUserByUsername(ctx, username)
 	if err != nil {
-		return nil, postgres.NoRowsAs(err, domain.ErrUserNotFound, phone)
+		return nil, postgres.NoRowsAs(err, domain.ErrUserNotFound, username)
 	}
 
 	return toDomainUser(row), nil
+}
+
+// UsernameTaken reports whether any user, deleted ones included, has username.
+func (r *PostgresUserRepository) UsernameTaken(ctx context.Context, username string) (bool, error) {
+	return r.queries.IsUsernameTaken(ctx, username)
+}
+
+// Exists reports whether a user, deleted or not, has this ID.
+func (r *PostgresUserRepository) Exists(ctx context.Context, id string) (bool, error) {
+	// A non-UUID cannot be in the table.
+	uid, parseErr := uuid.Parse(id)
+	if parseErr == nil {
+		_, err := r.queries.GetUserByIDWithDeleted(ctx, uid)
+		if err == nil {
+			return true, nil
+		}
+
+		if !postgres.IsNoRows(err) {
+			return false, err
+		}
+	}
+
+	return false, nil
 }
 
 // UpdateProfile applies the non-nil fields of cmd and returns the updated user.
@@ -101,21 +135,6 @@ func (r *PostgresUserRepository) SoftDelete(ctx context.Context, id string) erro
 	}
 
 	return nil
-}
-
-// ListByPhones returns the active users with any of these phone numbers.
-func (r *PostgresUserRepository) ListByPhones(ctx context.Context, phones []string) ([]*domain.User, error) {
-	rows, err := r.queries.ListUsersByPhones(ctx, phones)
-	if err != nil {
-		return nil, err
-	}
-
-	users := make([]*domain.User, 0, len(rows))
-	for _, row := range rows {
-		users = append(users, toDomainUser(row))
-	}
-
-	return users, nil
 }
 
 // Upsert registers the token to the user, moving it from any previous owner.
@@ -175,18 +194,15 @@ func (r *PostgresUserRepository) DeleteAllForUser(ctx context.Context, userID st
 	return nil
 }
 
-// toDomainUser maps a sqlc row to a domain.User, turning NULL columns into empty strings.
+// toDomainUser maps a sqlc row to a domain.User, turning a NULL avatar into an empty string.
 func toDomainUser(row db.User) *domain.User {
 	user := &domain.User{
 		ID:        row.ID.String(),
-		Phone:     row.Phone,
+		Username:  row.Username,
+		Name:      row.Name,
 		CreatedAt: row.CreatedAt.Time,
 		UpdatedAt: row.UpdatedAt.Time,
 	}
-	if row.Name != nil {
-		user.Name = *row.Name
-	}
-
 	if row.AvatarUrl != nil {
 		user.AvatarURL = *row.AvatarUrl
 	}

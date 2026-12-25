@@ -24,7 +24,7 @@ func CORS(origins []string) fiber.Handler {
 	return cors.New(cors.Config{
 		AllowOrigins:     origins,
 		AllowCredentials: true,
-		AllowHeaders:     []string{fiber.HeaderContentType, fiber.HeaderAuthorization, api.ClientHeader},
+		AllowHeaders:     []string{fiber.HeaderContentType, fiber.HeaderAuthorization, api.ClientHeader, api.AddPasskeyTokenHeader},
 		ExposeHeaders:    []string{sharedmw.RequestIDHeader},
 		MaxAge:           corsMaxAge,
 	})

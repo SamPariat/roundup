@@ -1,20 +1,39 @@
 package dtos
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
-// RequestOTPRequest carries the JSON body for POST /api/v1/auth/otp/request.
-type RequestOTPRequest struct {
-	// Phone is the number to send the code to, in E.164 format, e.g. "+919876543210".
-	Phone string `json:"phone"`
+// BeginRegistrationRequest is the body of POST /api/v1/auth/passkeys/register/begin.
+type BeginRegistrationRequest struct {
+	// Name is shown to other users.
+	Name string `json:"name"`
+
+	// Username is how other users find this one.
+	Username string `json:"username"`
 }
 
-// VerifyOTPRequest carries the JSON body for POST /api/v1/auth/otp/verify.
-type VerifyOTPRequest struct {
-	// Phone is the number the code was sent to, in E.164 format.
-	Phone string `json:"phone"`
+// FinishPasskeyRequest is the body of the three finish routes: register, login
+// and add.
+type FinishPasskeyRequest struct {
+	// ChallengeToken is the one begin returned.
+	ChallengeToken string `json:"challengeToken"`
 
-	// Code is the 6-digit code from the SMS.
-	Code string `json:"code"`
+	// Credential is the platform's PublicKeyCredential as JSON (toJSON()).
+	Credential json.RawMessage `json:"credential"`
+}
+
+// BeginRecoveryRequest is the body of POST /api/v1/auth/recovery/begin.
+type BeginRecoveryRequest struct {
+	// RecoveryCode is the code from signup or the last recovery.
+	RecoveryCode string `json:"recoveryCode"`
+}
+
+// BeginAddPasskeyRequest is the body of POST /api/v1/auth/passkeys/add/begin.
+type BeginAddPasskeyRequest struct {
+	// AddPasskeyToken is from the last passkey login.
+	AddPasskeyToken string `json:"addPasskeyToken"`
 }
 
 // RefreshTokenRequest carries the JSON body for POST /api/v1/auth/refresh and
@@ -25,7 +44,8 @@ type RefreshTokenRequest struct {
 	RefreshToken string `json:"refreshToken,omitempty"`
 }
 
-// TokenPairResponse is returned by refresh, and embedded in LoginResponse.
+// TokenPairResponse is returned by refresh, and embedded in LoginResponse and
+// SignupResponse.
 type TokenPairResponse struct {
 	// AccessToken is a JWT to send as "Authorization: Bearer <token>".
 	AccessToken string `json:"accessToken"`
@@ -46,14 +66,59 @@ type TokenPairResponse struct {
 	RefreshTokenExpiresAt time.Time `json:"refreshTokenExpiresAt"`
 }
 
-// LoginResponse is returned by POST /api/v1/auth/otp/verify. The embedded
-// token fields appear at the top level of the JSON object.
+// ChallengeResponse is returned by every begin route.
+type ChallengeResponse struct {
+	// ChallengeToken is sent back to the matching finish route.
+	ChallengeToken string `json:"challengeToken"`
+
+	// Options is {"publicKey": {...}} for the platform's passkey API.
+	Options json.RawMessage `json:"options"`
+}
+
+// SignupResponse answers a finished signup or recovery. The embedded token
+// fields appear at the top level of the JSON object.
+type SignupResponse struct {
+	TokenPairResponse
+
+	// UserID is the logged-in user's UUID.
+	UserID string `json:"userID"`
+
+	// RecoveryCode gets back in without a passkey. It is shown only here.
+	RecoveryCode string `json:"recoveryCode"`
+}
+
+// LoginResponse is returned by POST /api/v1/auth/passkeys/login/finish. The
+// embedded token fields appear at the top level of the JSON object.
 type LoginResponse struct {
 	TokenPairResponse
 
 	// UserID is the logged-in user's UUID.
 	UserID string `json:"userID"`
 
-	// IsNewUser is true when this login created the account; show profile setup.
-	IsNewUser bool `json:"isNewUser"`
+	// AddPasskeyToken is needed once, to add or remove a passkey.
+	AddPasskeyToken string `json:"addPasskeyToken"`
+
+	// AddPasskeyTokenExpiresAt is when AddPasskeyToken expires (RFC 3339).
+	AddPasskeyTokenExpiresAt time.Time `json:"addPasskeyTokenExpiresAt"`
+}
+
+// PasskeyResponse describes one passkey.
+type PasskeyResponse struct {
+	// ID names the passkey when removing it.
+	ID string `json:"id"`
+
+	// Name says where the passkey is kept, e.g. "iCloud Keychain".
+	Name string `json:"name"`
+
+	// CreatedAt is when it was registered.
+	CreatedAt time.Time `json:"createdAt"`
+
+	// LastUsedAt is when it last logged in; null until then.
+	LastUsedAt *time.Time `json:"lastUsedAt"`
+}
+
+// PasskeyListResponse is returned by GET /api/v1/auth/passkeys.
+type PasskeyListResponse struct {
+	// Passkeys are oldest first.
+	Passkeys []PasskeyResponse `json:"passkeys"`
 }

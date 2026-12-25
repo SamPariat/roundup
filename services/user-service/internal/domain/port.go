@@ -9,25 +9,38 @@ import (
 // UserRepository abstracts persistence of user profiles. All lookups ignore
 // soft-deleted users. Implemented by adapters/persistence.
 type UserRepository interface {
-	// Create inserts a new user. Returns ErrPhoneTaken if an active user
-	// already has this phone number.
-	Create(ctx context.Context, phone string) (*User, error)
+	// Create inserts the user and reports true. If the ID is already used it
+	// returns the stored user, deleted or not and left as it is, with false.
+	// Returns ErrUsernameTaken if another ID has the username, and
+	// ErrInvalidUserID if the ID is not a UUID.
+	Create(ctx context.Context, cmd CreateUserCommand) (*User, bool, error)
 
 	// GetByID returns ErrUserNotFound if no active user has this ID.
 	GetByID(ctx context.Context, id string) (*User, error)
 
-	// GetByPhone returns ErrUserNotFound if no active user has this phone.
-	GetByPhone(ctx context.Context, phone string) (*User, error)
+	// GetByUsername returns ErrUserNotFound if no active user has this username.
+	GetByUsername(ctx context.Context, username string) (*User, error)
+
+	// UsernameTaken reports whether any user, deleted ones included, has this
+	// username.
+	UsernameTaken(ctx context.Context, username string) (bool, error)
+
+	// Exists reports whether a user, deleted or not, has this ID.
+	Exists(ctx context.Context, id string) (bool, error)
 
 	// UpdateProfile returns ErrUserNotFound if no active user has this ID.
 	UpdateProfile(ctx context.Context, cmd UpdateProfileCommand) (*User, error)
 
 	// SoftDelete returns ErrUserNotFound if no active user has this ID.
 	SoftDelete(ctx context.Context, id string) error
+}
 
-	// ListByPhones returns the active users with any of these phone numbers,
-	// in no particular order. Numbers with no user are skipped.
-	ListByPhones(ctx context.Context, phones []string) ([]*User, error)
+// CredentialRevoker removes everything that can log in to an account.
+// Implemented by adapters/auth.
+type CredentialRevoker interface {
+	// Revoke is safe to repeat. Returns ErrAuthServiceUnavailable if it could
+	// not be done.
+	Revoke(ctx context.Context, userID string) error
 }
 
 // DeviceTokenRepository abstracts persistence of FCM device tokens.

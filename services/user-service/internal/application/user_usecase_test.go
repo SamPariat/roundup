@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/SamPariat/roundup/services/user-service/internal/domain"
@@ -12,24 +13,26 @@ import (
 )
 
 // user_usecase_test.go tests UserUseCase using hand-rolled fakes for the
-// UserRepository and DeviceTokenRepository ports. No real database calls are made.
+// UserRepository, DeviceTokenRepository and CredentialRevoker ports. No real
+// database or network calls are made.
 // device_token_usecase_test.go reuses the same fakes.
 
 type fakeUserRepo struct {
-	createFn        func(ctx context.Context, phone string) (*domain.User, error)
+	createFn        func(ctx context.Context, cmd domain.CreateUserCommand) (*domain.User, bool, error)
 	getByIDFn       func(ctx context.Context, id string) (*domain.User, error)
-	getByPhoneFn    func(ctx context.Context, phone string) (*domain.User, error)
+	getByUsernameFn func(ctx context.Context, username string) (*domain.User, error)
+	usernameTakenFn func(ctx context.Context, username string) (bool, error)
+	existsFn        func(ctx context.Context, id string) (bool, error)
 	updateProfileFn func(ctx context.Context, cmd domain.UpdateProfileCommand) (*domain.User, error)
 	softDeleteFn    func(ctx context.Context, id string) error
-	listByPhonesFn  func(ctx context.Context, phones []string) ([]*domain.User, error)
 }
 
-func (f *fakeUserRepo) Create(ctx context.Context, phone string) (*domain.User, error) {
+func (f *fakeUserRepo) Create(ctx context.Context, cmd domain.CreateUserCommand) (*domain.User, bool, error) {
 	if f.createFn != nil {
-		return f.createFn(ctx, phone)
+		return f.createFn(ctx, cmd)
 	}
 
-	return nil, nil
+	return nil, false, nil
 }
 
 func (f *fakeUserRepo) GetByID(ctx context.Context, id string) (*domain.User, error) {
@@ -40,12 +43,28 @@ func (f *fakeUserRepo) GetByID(ctx context.Context, id string) (*domain.User, er
 	return nil, nil
 }
 
-func (f *fakeUserRepo) GetByPhone(ctx context.Context, phone string) (*domain.User, error) {
-	if f.getByPhoneFn != nil {
-		return f.getByPhoneFn(ctx, phone)
+func (f *fakeUserRepo) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
+	if f.getByUsernameFn != nil {
+		return f.getByUsernameFn(ctx, username)
 	}
 
 	return nil, nil
+}
+
+func (f *fakeUserRepo) UsernameTaken(ctx context.Context, username string) (bool, error) {
+	if f.usernameTakenFn != nil {
+		return f.usernameTakenFn(ctx, username)
+	}
+
+	return false, nil
+}
+
+func (f *fakeUserRepo) Exists(ctx context.Context, id string) (bool, error) {
+	if f.existsFn != nil {
+		return f.existsFn(ctx, id)
+	}
+
+	return true, nil
 }
 
 func (f *fakeUserRepo) UpdateProfile(ctx context.Context, cmd domain.UpdateProfileCommand) (*domain.User, error) {
@@ -62,14 +81,6 @@ func (f *fakeUserRepo) SoftDelete(ctx context.Context, id string) error {
 	}
 
 	return nil
-}
-
-func (f *fakeUserRepo) ListByPhones(ctx context.Context, phones []string) ([]*domain.User, error) {
-	if f.listByPhonesFn != nil {
-		return f.listByPhonesFn(ctx, phones)
-	}
-
-	return nil, nil
 }
 
 type fakeDeviceTokenRepo struct {
@@ -102,100 +113,110 @@ func (f *fakeDeviceTokenRepo) DeleteAllForUser(ctx context.Context, userID strin
 	return nil
 }
 
-const testPhone = "+919876543210"
-
-func notFound(_ context.Context, phone string) (*domain.User, error) {
-	return nil, domainerr.New(domain.ErrUserNotFound, phone)
+type fakeRevoker struct {
+	revokeFn func(ctx context.Context, userID string) error
 }
 
-func TestCreateOrGetRejectsInvalidPhone(t *testing.T) {
-	uc := NewUserUseCase(&fakeUserRepo{}, &fakeDeviceTokenRepo{})
+func (f *fakeRevoker) Revoke(ctx context.Context, userID string) error {
+	if f.revokeFn != nil {
+		return f.revokeFn(ctx, userID)
+	}
 
-	_, _, err := uc.CreateOrGet(t.Context(), "98765")
-
-	assert.ErrorIs(t, err, domain.ErrInvalidPhone)
+	return nil
 }
 
-func TestCreateOrGetReturnsExistingUser(t *testing.T) {
-	existing := &domain.User{ID: "user-1", Phone: testPhone}
+const testUsername = "asha_99"
+
+func notFound(_ context.Context, username string) (*domain.User, error) {
+	return nil, domainerr.New(domain.ErrUserNotFound, username)
+}
+
+func newUserUC(users *fakeUserRepo, tokens *fakeDeviceTokenRepo, revoker *fakeRevoker) *UserUseCase {
+	return NewUserUseCase(users, tokens, revoker)
+}
+
+func TestCreateNormalizesUsernameAndName(t *testing.T) {
+	var got domain.CreateUserCommand
+
 	repo := &fakeUserRepo{
-		getByPhoneFn: func(_ context.Context, _ string) (*domain.User, error) { return existing, nil },
-		createFn: func(_ context.Context, _ string) (*domain.User, error) {
-			t.Fatal("Create must not be called when the user already exists")
+		createFn: func(_ context.Context, cmd domain.CreateUserCommand) (*domain.User, bool, error) {
+			got = cmd
 
-			return nil, nil
+			return &domain.User{ID: cmd.ID}, true, nil
 		},
 	}
-	uc := NewUserUseCase(repo, &fakeDeviceTokenRepo{})
 
-	user, created, err := uc.CreateOrGet(t.Context(), testPhone)
-
-	require.NoError(t, err)
-	assert.False(t, created)
-	assert.Equal(t, "user-1", user.ID)
-}
-
-func TestCreateOrGetCreatesNewUser(t *testing.T) {
-	repo := &fakeUserRepo{
-		getByPhoneFn: notFound,
-		createFn: func(_ context.Context, phone string) (*domain.User, error) {
-			return &domain.User{ID: "new-user", Phone: phone}, nil
-		},
-	}
-	uc := NewUserUseCase(repo, &fakeDeviceTokenRepo{})
-
-	user, created, err := uc.CreateOrGet(t.Context(), testPhone)
+	user, created, err := newUserUC(repo, &fakeDeviceTokenRepo{}, &fakeRevoker{}).
+		Create(t.Context(), domain.CreateUserCommand{ID: "user-1", Username: " Asha_99 ", Name: "  Asha  "})
 
 	require.NoError(t, err)
 	assert.True(t, created)
-	assert.Equal(t, "new-user", user.ID)
+	assert.Equal(t, "user-1", user.ID)
+	assert.Equal(t, domain.CreateUserCommand{ID: "user-1", Username: testUsername, Name: "Asha"}, got)
 }
 
-// Two concurrent signups for the same phone: both miss the lookup, one insert
-// wins, the other hits the unique index. The loser should still return the user.
-func TestCreateOrGetHandlesConcurrentCreate(t *testing.T) {
-	lookups := 0
-	repo := &fakeUserRepo{
-		getByPhoneFn: func(ctx context.Context, phone string) (*domain.User, error) {
-			lookups++
-			if lookups == 1 {
-				return notFound(ctx, phone)
+func TestCreateRejectsInvalidProfile(t *testing.T) {
+	tests := []struct {
+		name     string
+		username string
+		fullName string
+		want     error
+	}{
+		{name: "BadUsername", username: "a b", fullName: "Asha", want: domain.ErrInvalidUsername},
+		{name: "BlankName", username: testUsername, fullName: "  ", want: domain.ErrInvalidName},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &fakeUserRepo{
+				createFn: func(context.Context, domain.CreateUserCommand) (*domain.User, bool, error) {
+					t.Fatal("repository must not be called for an invalid profile")
+
+					return nil, false, nil
+				},
 			}
 
-			return &domain.User{ID: "winner", Phone: phone}, nil
-		},
-		createFn: func(_ context.Context, phone string) (*domain.User, error) {
-			return nil, domainerr.New(domain.ErrPhoneTaken, phone)
-		},
+			_, _, err := newUserUC(repo, &fakeDeviceTokenRepo{}, &fakeRevoker{}).
+				Create(t.Context(), domain.CreateUserCommand{ID: "user-1", Username: tt.username, Name: tt.fullName})
+
+			assert.ErrorIs(t, err, tt.want)
+		})
 	}
-	uc := NewUserUseCase(repo, &fakeDeviceTokenRepo{})
-
-	user, created, err := uc.CreateOrGet(t.Context(), testPhone)
-
-	require.NoError(t, err)
-	assert.False(t, created)
-	assert.Equal(t, "winner", user.ID)
 }
 
-func TestCreateOrGetPropagatesLookupFailure(t *testing.T) {
-	dbDown := errors.New("connection refused")
+func TestUsernameAvailable(t *testing.T) {
+	var asked string
+
 	repo := &fakeUserRepo{
-		getByPhoneFn: func(_ context.Context, _ string) (*domain.User, error) { return nil, dbDown },
+		usernameTakenFn: func(_ context.Context, username string) (bool, error) {
+			asked = username
+
+			return username == "taken", nil
+		},
 	}
-	uc := NewUserUseCase(repo, &fakeDeviceTokenRepo{})
+	uc := newUserUC(repo, &fakeDeviceTokenRepo{}, &fakeRevoker{})
 
-	_, _, err := uc.CreateOrGet(t.Context(), testPhone)
+	free, err := uc.UsernameAvailable(t.Context(), "Asha_99")
+	require.NoError(t, err)
+	assert.True(t, free)
+	assert.Equal(t, testUsername, asked, "the stored form is looked up")
 
-	assert.ErrorIs(t, err, dbDown)
+	free, err = uc.UsernameAvailable(t.Context(), "TAKEN")
+	require.NoError(t, err)
+	assert.False(t, free)
+
+	_, err = uc.UsernameAvailable(t.Context(), "no")
+	assert.ErrorIs(t, err, domain.ErrInvalidUsername)
 }
 
-func TestUpdateProfileRejectsBlankName(t *testing.T) {
-	uc := NewUserUseCase(&fakeUserRepo{}, &fakeDeviceTokenRepo{})
-	blank := "   "
+func TestUpdateProfileRejectsInvalidName(t *testing.T) {
+	uc := newUserUC(&fakeUserRepo{}, &fakeDeviceTokenRepo{}, &fakeRevoker{})
 
-	_, err := uc.UpdateProfile(t.Context(), domain.UpdateProfileCommand{UserID: "user-1", Name: &blank})
+	for _, name := range []string{"   ", strings.Repeat("a", 51)} {
+		_, err := uc.UpdateProfile(t.Context(), domain.UpdateProfileCommand{UserID: "user-1", Name: &name})
 
-	assert.ErrorIs(t, err, domain.ErrInvalidName)
+		assert.ErrorIs(t, err, domain.ErrInvalidName)
+	}
 }
 
 func TestUpdateProfileTrimsName(t *testing.T) {
@@ -208,7 +229,7 @@ func TestUpdateProfileTrimsName(t *testing.T) {
 			return &domain.User{ID: cmd.UserID, Name: *cmd.Name}, nil
 		},
 	}
-	uc := NewUserUseCase(repo, &fakeDeviceTokenRepo{})
+	uc := newUserUC(repo, &fakeDeviceTokenRepo{}, &fakeRevoker{})
 	name := "  Priya  "
 
 	user, err := uc.UpdateProfile(t.Context(), domain.UpdateProfileCommand{UserID: "user-1", Name: &name})
@@ -218,95 +239,79 @@ func TestUpdateProfileTrimsName(t *testing.T) {
 	assert.Equal(t, "Priya", user.Name)
 }
 
-func TestDeleteRemovesDeviceTokens(t *testing.T) {
-	var clearedFor string
-
-	tokens := &fakeDeviceTokenRepo{
-		deleteAllForUserFn: func(_ context.Context, userID string) error {
-			clearedFor = userID
-
-			return nil
-		},
-	}
-	uc := NewUserUseCase(&fakeUserRepo{}, tokens)
-
-	err := uc.Delete(t.Context(), "user-1")
-
-	require.NoError(t, err)
-	assert.Equal(t, "user-1", clearedFor)
+// deletion records the order Delete touches its dependencies in.
+type deletion struct {
+	calls                              []string
+	revokeErr, softDeleteErr, tokenErr error
 }
 
-func TestDeleteSkipsTokensWhenUserMissing(t *testing.T) {
-	repo := &fakeUserRepo{
-		softDeleteFn: func(_ context.Context, id string) error {
-			return domainerr.New(domain.ErrUserNotFound, id)
-		},
+func (d *deletion) run(t *testing.T, exists bool) error {
+	t.Helper()
+
+	record := func(call string, err error) error {
+		d.calls = append(d.calls, call)
+
+		return err
+	}
+	users := &fakeUserRepo{
+		existsFn:     func(context.Context, string) (bool, error) { return exists, nil },
+		softDeleteFn: func(context.Context, string) error { return record("softDelete", d.softDeleteErr) },
 	}
 	tokens := &fakeDeviceTokenRepo{
-		deleteAllForUserFn: func(_ context.Context, _ string) error {
-			t.Fatal("tokens must not be cleared when the user does not exist")
-
-			return nil
-		},
+		deleteAllForUserFn: func(context.Context, string) error { return record("tokens", d.tokenErr) },
 	}
-	uc := NewUserUseCase(repo, tokens)
-
-	err := uc.Delete(t.Context(), "missing")
-
-	assert.ErrorIs(t, err, domain.ErrUserNotFound)
-}
-
-func TestLookupSkipsInvalidAndDuplicatePhones(t *testing.T) {
-	var got []string
-
-	repo := &fakeUserRepo{
-		listByPhonesFn: func(_ context.Context, phones []string) ([]*domain.User, error) {
-			got = phones
-
-			return nil, nil
-		},
+	revoker := &fakeRevoker{
+		revokeFn: func(context.Context, string) error { return record("revoke", d.revokeErr) },
 	}
 
-	_, err := NewUserUseCase(repo, &fakeDeviceTokenRepo{}).Lookup(t.Context(), "caller", []string{testPhone, "12345", testPhone, "+14155550123"})
-	require.NoError(t, err)
-
-	assert.Equal(t, []string{testPhone, "+14155550123"}, got)
+	return newUserUC(users, tokens, revoker).Delete(t.Context(), "user-1")
 }
 
-func TestLookupExcludesCaller(t *testing.T) {
-	repo := &fakeUserRepo{
-		listByPhonesFn: func(_ context.Context, _ []string) ([]*domain.User, error) {
-			return []*domain.User{{ID: "caller"}, {ID: "friend"}}, nil
+func TestDelete(t *testing.T) {
+	boom := errors.New("boom")
+
+	tests := []struct {
+		name      string
+		deletion  deletion
+		unknown   bool
+		wantErr   error
+		wantCalls []string
+	}{
+		{name: "RevokesBeforeDeleting", wantCalls: []string{"revoke", "softDelete", "tokens"}},
+		{name: "UnknownUserIsNotRevoked", unknown: true, wantErr: domain.ErrUserNotFound},
+		{
+			name:      "NothingIsDeletedIfRevokingFails",
+			deletion:  deletion{revokeErr: domain.ErrAuthServiceUnavailable},
+			wantErr:   domain.ErrAuthServiceUnavailable,
+			wantCalls: []string{"revoke"},
 		},
-	}
-
-	users, err := NewUserUseCase(repo, &fakeDeviceTokenRepo{}).Lookup(t.Context(), "caller", []string{testPhone})
-	require.NoError(t, err)
-
-	require.Len(t, users, 1)
-	assert.Equal(t, "friend", users[0].ID)
-}
-
-func TestLookupWithNoValidPhonesSkipsRepository(t *testing.T) {
-	repo := &fakeUserRepo{
-		listByPhonesFn: func(_ context.Context, _ []string) ([]*domain.User, error) {
-			t.Fatal("repository must not be queried without valid phones")
-
-			return nil, nil
+		{
+			name:      "SoftDeleteFailureIsReturned",
+			deletion:  deletion{softDeleteErr: boom},
+			wantErr:   boom,
+			wantCalls: []string{"revoke", "softDelete"},
+		},
+		{
+			name:      "TokenFailureIsReturned",
+			deletion:  deletion{tokenErr: boom},
+			wantErr:   boom,
+			wantCalls: []string{"revoke", "softDelete", "tokens"},
+		},
+		{
+			name:      "RetryFinishesAnAlreadyDeletedUser",
+			deletion:  deletion{softDeleteErr: domain.ErrUserNotFound},
+			wantCalls: []string{"revoke", "softDelete", "tokens"},
 		},
 	}
 
-	users, err := NewUserUseCase(repo, &fakeDeviceTokenRepo{}).Lookup(t.Context(), "caller", []string{"", "not a phone"})
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := tt.deletion
 
-	assert.Empty(t, users)
-	assert.NotNil(t, users, "an empty result must still be a list, not null")
-}
+			err := d.run(t, !tt.unknown)
 
-func TestLookupRejectsTooManyPhones(t *testing.T) {
-	phones := make([]string, domain.MaxLookupPhones+1)
-
-	_, err := NewUserUseCase(&fakeUserRepo{}, &fakeDeviceTokenRepo{}).Lookup(t.Context(), "caller", phones)
-
-	assert.ErrorIs(t, err, domain.ErrTooManyPhones)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.wantCalls, d.calls)
+		})
+	}
 }

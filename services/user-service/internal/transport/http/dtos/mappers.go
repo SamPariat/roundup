@@ -9,7 +9,7 @@ import (
 func UserToResponse(u *domain.User) UserResponse {
 	return UserResponse{
 		ID:        u.ID,
-		Phone:     u.Phone,
+		Username:  u.Username,
 		Name:      u.Name,
 		AvatarURL: u.AvatarURL,
 		CreatedAt: u.CreatedAt,
@@ -25,16 +25,6 @@ func DeviceTokenToResponse(t *domain.DeviceToken) DeviceTokenResponse {
 		Platform:  string(t.Platform),
 		CreatedAt: t.CreatedAt,
 	}
-}
-
-// UsersToLookupResponse maps lookup matches to a LookupUsersResponse.
-func UsersToLookupResponse(users []*domain.User) LookupUsersResponse {
-	out := make([]UserSummaryResponse, 0, len(users))
-	for _, u := range users {
-		out = append(out, UserSummaryResponse{ID: u.ID, Phone: u.Phone, Name: u.Name, AvatarURL: u.AvatarURL})
-	}
-
-	return LookupUsersResponse{Users: out}
 }
 
 // SquadToResponse maps a domain.Squad to a SquadResponse.

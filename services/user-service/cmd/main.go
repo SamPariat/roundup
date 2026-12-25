@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 
+	"github.com/SamPariat/roundup/services/user-service/internal/adapters/auth"
 	"github.com/SamPariat/roundup/services/user-service/internal/adapters/persistence"
 	"github.com/SamPariat/roundup/services/user-service/internal/application"
 	"github.com/SamPariat/roundup/services/user-service/internal/config"
@@ -44,7 +45,7 @@ func main() {
 		log.Fatal("failed to load the authorization policy", zap.Error(err))
 	}
 
-	userUC := application.NewUserUseCase(userRepo, userRepo)
+	userUC := application.NewUserUseCase(userRepo, userRepo, auth.NewAuthServiceClient(cfg.AuthServiceURL))
 	deviceTokenUC := application.NewDeviceTokenUseCase(userRepo)
 	squadUC := application.NewSquadUseCase(squadRepo, userRepo, authorizer)
 

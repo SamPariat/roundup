@@ -11,12 +11,13 @@ import (
 	"github.com/SamPariat/roundup/shared/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // PostgresSessionRepository implements domain.SessionRepository on top of the
-// sqlc-generated queries. Writes that touch both tables (starting a session,
-// rotating a token) run in one transaction.
+// sqlc-generated queries. Rotating a token touches both tables, so it runs in
+// one transaction. Sessions are started by PostgresAccountRepository.
 type PostgresSessionRepository struct {
 	pool    *pgxpool.Pool
 	queries *db.Queries
@@ -25,33 +26,6 @@ type PostgresSessionRepository struct {
 // NewPostgresSessionRepository constructs a PostgresSessionRepository from a pgxpool.
 func NewPostgresSessionRepository(pool *pgxpool.Pool) *PostgresSessionRepository {
 	return &PostgresSessionRepository{pool: pool, queries: db.New(pool)}
-}
-
-// Create starts a session for userID with its first refresh token, in one
-// transaction, and returns the session ID.
-func (r *PostgresSessionRepository) Create(ctx context.Context, userID string, tokenHash []byte, expiresAt time.Time) (string, error) {
-	uid, err := uuid.Parse(userID)
-	if err != nil {
-		return "", fmt.Errorf("create session: invalid user ID %q: %w", userID, err)
-	}
-
-	var sessionID uuid.UUID
-
-	err = postgres.InTx(ctx, r.pool, func(tx pgx.Tx) error {
-		q := r.queries.WithTx(tx)
-
-		sessionID, err = q.CreateSession(ctx, uid)
-		if err != nil {
-			return err
-		}
-
-		return q.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{SessionID: sessionID, TokenHash: tokenHash, ExpiresAt: postgres.Timestamptz(expiresAt)})
-	})
-	if err != nil {
-		return "", err
-	}
-
-	return sessionID.String(), nil
 }
 
 // FindRefreshToken returns the token with this hash, or ErrInvalidRefreshToken.
@@ -112,12 +86,41 @@ func (r *PostgresSessionRepository) Revoke(ctx context.Context, sessionID string
 	return r.queries.RevokeSession(ctx, sid)
 }
 
-// RevokeAll ends every session of userID. Already-revoked ones are untouched.
+// RevokeAll ends every session of userID and deletes their challenges, taking
+// its turn on the account like the PostgresAccountRepository transactions. A user
+// without an account has nothing to lock, which is not an error.
 func (r *PostgresSessionRepository) RevokeAll(ctx context.Context, userID string) error {
 	uid, err := uuid.Parse(userID)
 	if err != nil {
 		return fmt.Errorf("revoke sessions: invalid user ID %q: %w", userID, err)
 	}
 
-	return r.queries.RevokeUserSessions(ctx, uid)
+	return postgres.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := r.queries.WithTx(tx)
+
+		if _, err := q.LockAccount(ctx, uid); err != nil && !postgres.IsNoRows(err) {
+			return err
+		}
+
+		if err := q.DeleteUserChallenges(ctx, pgtype.UUID{Bytes: uid, Valid: true}); err != nil {
+			return err
+		}
+
+		return q.RevokeUserSessions(ctx, uid)
+	})
+}
+
+// createSession starts a session for userID with its first refresh token. q
+// must be bound to the transaction that stores what proved who the user is.
+func createSession(ctx context.Context, q *db.Queries, userID uuid.UUID, session domain.NewSession) error {
+	sessionID, err := q.CreateSession(ctx, userID)
+	if err != nil {
+		return err
+	}
+
+	return q.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{
+		SessionID: sessionID,
+		TokenHash: session.TokenHash,
+		ExpiresAt: postgres.Timestamptz(session.ExpiresAt),
+	})
 }

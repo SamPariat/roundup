@@ -13,9 +13,11 @@ import (
 const redacted = "[REDACTED]"
 
 // sensitiveKeys are JSON keys whose values must never reach the logs: the
-// OTP code, the tokens that would let a log reader act as the user, and
-// personal phone numbers (a user's own, and the contacts they upload).
-var sensitiveKeys = []string{"code", "accessToken", "refreshToken", "phone", "phones"}
+// recovery code, passkey responses, and the tokens that would let a log reader
+// act as the user or join a squad.
+var sensitiveKeys = []string{
+	"accessToken", "refreshToken", "recoveryCode", "credential", "challengeToken", "addPasskeyToken", "inviteToken",
+}
 
 // hasKey reports whether key is one of keys, ignoring case the way
 // encoding/json and Fiber's query binding do: "RefreshToken" is accepted as

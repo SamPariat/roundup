@@ -17,9 +17,11 @@ make auth-sqlc
 
 | Table | Purpose |
 |---|---|
-| `otp_codes` | Hashed one-time codes with attempts, expiry and consumed time |
 | `sessions` | One per login (device); `revoked_at` ends it |
 | `refresh_tokens` | Hashed refresh tokens; `used_at` marks a rotated token |
+| `passkeys` | Each user's passkeys: credential ID, the WebAuthn record, last use |
+| `recovery_codes` | One hashed recovery code per account; transactions lock the row |
+| `webauthn_challenges` | Hashed challenge tokens and add-passkey tokens; deleted when used |
 
 ## Running migrations
 

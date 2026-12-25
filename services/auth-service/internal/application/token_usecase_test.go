@@ -31,8 +31,7 @@ func newTokenFixture(t *testing.T) *tokenFixture {
 	issuer := NewTokenIssuer(priv, 5*time.Minute, 30*day, 90*day)
 	issuer.now = clk.Now
 
-	login, err := issuer.startSession(t.Context(), sessions, domaintest.UserID)
-	require.NoError(t, err)
+	login := startSession(t, issuer, sessions, domaintest.UserID)
 
 	uc := NewTokenUseCase(sessions, issuer)
 	uc.now = clk.Now
@@ -168,6 +167,20 @@ func TestLogoutTwiceIsNotAnError(t *testing.T) {
 	assert.NoError(t, f.uc.Logout(t.Context(), f.login.RefreshToken))
 }
 
+// startSession does what a login does: prepare a session, store it, sign it.
+func startSession(t *testing.T, issuer *TokenIssuer, sessions *domaintest.SessionRepo, userID string) *domain.TokenPair {
+	t.Helper()
+
+	refresh, session, err := issuer.newSession()
+	require.NoError(t, err)
+	sessions.Add(userID, session)
+
+	pair, err := issuer.pair(userID, refresh, session.ExpiresAt)
+	require.NoError(t, err)
+
+	return pair
+}
+
 // refreshAfter lets d pass, then exchanges token.
 func (f *tokenFixture) refreshAfter(t *testing.T, d time.Duration, token string) *domain.TokenPair {
 	t.Helper()
@@ -197,11 +210,10 @@ func TestRefreshExpiryIsCappedAtSessionMaxAge(t *testing.T) {
 
 func TestRefreshRejectsLegacyTokenPastSessionMaxAge(t *testing.T) {
 	f := newTokenFixture(t)
-	_, err := f.sessions.Create(t.Context(), domaintest.UserID, hashRefreshToken("legacy"), f.clock.Now().Add(200*day))
-	require.NoError(t, err)
+	f.sessions.Add(domaintest.UserID, domain.NewSession{TokenHash: hashToken("legacy"), ExpiresAt: f.clock.Now().Add(200 * day)})
 	f.clock.Advance(90 * day)
 
-	_, err = f.uc.Refresh(t.Context(), "legacy")
+	_, err := f.uc.Refresh(t.Context(), "legacy")
 
 	assert.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
 }
@@ -212,9 +224,8 @@ func TestLoginExpiryIsCappedWhenSessionMaxAgeIsShorter(t *testing.T) {
 	issuer := NewTokenIssuer(priv, 5*time.Minute, 30*day, day)
 	issuer.now = clk.Now
 
-	login, err := issuer.startSession(t.Context(), domaintest.NewSessionRepo(clk), domaintest.UserID)
+	login := startSession(t, issuer, domaintest.NewSessionRepo(clk), domaintest.UserID)
 
-	require.NoError(t, err)
 	assert.Equal(t, clk.Now().Add(day), login.RefreshTokenExpiresAt)
 }
 
@@ -222,20 +233,18 @@ func TestLogoutAllEndsOnlyThatUsersSessions(t *testing.T) {
 	const otherUserID = "0f0c4a52-4a57-4c0e-9d0f-2f1f6a1c9b11"
 
 	f := newTokenFixture(t)
-	second, err := f.uc.issuer.startSession(t.Context(), f.sessions, domaintest.UserID)
-	require.NoError(t, err)
-	other, err := f.uc.issuer.startSession(t.Context(), f.sessions, otherUserID)
-	require.NoError(t, err)
+	second := startSession(t, f.uc.issuer, f.sessions, domaintest.UserID)
+	other := startSession(t, f.uc.issuer, f.sessions, otherUserID)
 
 	require.NoError(t, f.uc.LogoutAll(t.Context(), domaintest.UserID))
 	require.NoError(t, f.uc.LogoutAll(t.Context(), domaintest.UserID), "logging out twice is not an error")
 
 	for _, token := range []string{f.login.RefreshToken, second.RefreshToken} {
-		_, err = f.uc.Refresh(t.Context(), token)
+		_, err := f.uc.Refresh(t.Context(), token)
 		require.ErrorIs(t, err, domain.ErrInvalidRefreshToken)
 	}
 
-	_, err = f.uc.Refresh(t.Context(), other.RefreshToken)
+	_, err := f.uc.Refresh(t.Context(), other.RefreshToken)
 	assert.NoError(t, err, "another user stays logged in")
 }
 
@@ -302,8 +311,7 @@ func TestRefreshWithSessionCreatedInTheFuture(t *testing.T) {
 	f := newTokenFixture(t)
 	now := f.clock.Now()
 	f.clock.Advance(time.Hour)
-	_, err := f.sessions.Create(t.Context(), domaintest.UserID, hashRefreshToken("skewed"), now.Add(day))
-	require.NoError(t, err)
+	f.sessions.Add(domaintest.UserID, domain.NewSession{TokenHash: hashToken("skewed"), ExpiresAt: now.Add(day)})
 	f.clock.Advance(-time.Hour)
 
 	pair, err := f.uc.Refresh(t.Context(), "skewed")

@@ -42,6 +42,7 @@ func TestPhotoURLs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "/internal/v1/venues/photo-urls", r.URL.Path)
+		assert.Equal(t, api.EventService, r.Header.Get(sharedmw.InternalCallerHeader))
 
 		var body api.PhotoURLsRequest
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))

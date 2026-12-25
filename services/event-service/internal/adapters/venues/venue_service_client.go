@@ -12,6 +12,7 @@ import (
 	"github.com/SamPariat/roundup/services/event-service/internal/domain"
 	"github.com/SamPariat/roundup/shared/api"
 	"github.com/SamPariat/roundup/shared/domainerr"
+	"github.com/SamPariat/roundup/shared/middleware"
 	"github.com/SamPariat/roundup/shared/serviceclient"
 )
 
@@ -67,7 +68,10 @@ type recordVisitRequest struct {
 // NewVenueServiceClient constructs a client for the venue-service at
 // baseURL, e.g. "http://localhost:3006".
 func NewVenueServiceClient(baseURL string) *VenueServiceClient {
-	return &VenueServiceClient{client: serviceclient.New(baseURL, requestTimeout)}
+	// venue-service answers its internal routes only to a named service.
+	caller := serviceclient.WithHeader(middleware.InternalCallerHeader, api.EventService)
+
+	return &VenueServiceClient{client: serviceclient.New(baseURL, requestTimeout, caller)}
 }
 
 // Place returns placeID's display fields, with its first photo.

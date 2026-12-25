@@ -42,7 +42,7 @@ Every write that depends on the status checks it in the same SQL statement (`UPD
 
 ## Deadlines without a cron
 
-event-service has no scheduler of its own; scheduled jobs live in scheduler-service. It exposes two internal routes, which the gateway never routes:
+event-service has no scheduler of its own; scheduled jobs live in scheduler-service. It exposes two internal routes, which the gateway never routes and which answer 404 without an `X-Internal-Caller` header:
 
 | Route | Does |
 |---|---|
@@ -58,7 +58,6 @@ A nomination stores its place's first photo as venue-service's opaque `photo_ref
 - **Each response looks up fresh URLs.** The event list (winners) and event detail (nominations and winner) collect the refs they show and make one `POST /internal/v1/venues/photo-urls` call (`EventUseCase.PhotoURLs`), as wide as the request's `?photoWidth=` (one of `api.PhotoWidths`, 800 when omitted; 400 otherwise). Routes that change the event check the width before changing anything.
 - **Photos are decoration.** If venue-service can't answer, the use case logs a warning and the event shows without photos instead of failing.
 - **Credits:** Google requires showing a photo's author with it, so each photo carries `attributions`.
-- Migration `0005_store_photo_refs.sql` turned the old `photo_url` paths (`/api/v1/venues/photos/{ref}`) back into refs.
 
 ## Who sees what
 

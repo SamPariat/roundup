@@ -23,8 +23,11 @@ make user-sqlc
 
 | Table | Purpose |
 |---|---|
-| `users` | User profiles. The ID is shared with auth-service. Soft-deleted via `deleted_at`. |
+| `users` | User profiles with a unique username. The ID is chosen by auth-service. Soft-deleted via `deleted_at`. |
 | `device_tokens` | FCM push tokens, one row per device, owned by the user currently logged in on it |
+| `squads` | Friend groups |
+| `squad_members` | Who is in which squad, and their role |
+| `squad_invites` | Hashed invite link tokens (not used yet) |
 
 ## Running migrations
 

@@ -11,7 +11,9 @@ goose migration files for the user-service database. Applied in filename order.
 Examples:
 - `0001_create_users.sql`
 - `0002_create_device_tokens.sql`
-- `0003_add_index_users_name.sql`
+- `0003_create_squads.sql`
+- `0004_create_squad_members.sql`
+- `0005_create_squad_invites.sql`
 
 Always use a 4-digit zero-padded sequence number. Never rename or reorder existing migration files — goose tracks which files have been applied by version number.
 

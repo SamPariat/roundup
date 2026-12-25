@@ -23,6 +23,8 @@ func setRequired(t *testing.T, appEnv string) {
 	t.Setenv("APP_ENV", appEnv)
 	t.Setenv("POSTGRES_DSN", "postgres://x")
 	t.Setenv("USER_SERVICE_URL", "http://localhost:3002")
+	t.Setenv("WEBAUTHN_RP_ID", "localhost")
+	t.Setenv("WEBAUTHN_ORIGINS", "http://localhost:8081")
 	t.Setenv("JWT_PRIVATE_KEY", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
 }
 
@@ -55,11 +57,15 @@ func TestLoadCookieSecureStaysOnUnlessExactlyFalse(t *testing.T) {
 	assert.True(t, Load().CookieSecure, "only the exact value false turns Secure off")
 }
 
-func TestLoadAllowsDevCodeInBeta(t *testing.T) {
-	setRequired(t, "beta")
-	t.Setenv("OTP_DEV_CODE", "123456")
+func TestLoadWebAuthn(t *testing.T) {
+	setRequired(t, "prod")
+	t.Setenv("WEBAUTHN_RP_ID", "roundup.example")
+	t.Setenv("WEBAUTHN_ORIGINS", " https://roundup.example , android:apk-key-hash:abc,")
 
-	assert.Equal(t, "123456", Load().OTPDevCode)
+	cfg := Load()
+
+	assert.Equal(t, "roundup.example", cfg.WebAuthnRPID)
+	assert.Equal(t, []string{"https://roundup.example", "android:apk-key-hash:abc"}, cfg.WebAuthnOrigins)
 }
 
 func TestLoadPanics(t *testing.T) {
@@ -67,7 +73,9 @@ func TestLoadPanics(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
-		{"DevCodeInProd", map[string]string{"APP_ENV": "prod", "OTP_DEV_CODE": "123456"}},
+		{"MissingRPID", map[string]string{"WEBAUTHN_RP_ID": ""}},
+		{"MissingOrigins", map[string]string{"WEBAUTHN_ORIGINS": ""}},
+		{"OnlyCommasInOrigins", map[string]string{"WEBAUTHN_ORIGINS": " , "}},
 		{"BadPrivateKey", map[string]string{"JWT_PRIVATE_KEY": "not a key"}},
 		{"BadTTL", map[string]string{"ACCESS_TOKEN_TTL": "five minutes"}},
 		{"NegativeTTL", map[string]string{"REFRESH_TOKEN_TTL": "-1h"}},

@@ -95,9 +95,9 @@ func (h *SquadHandler) AddMember(c fiber.Ctx) error {
 	}
 
 	member, err := h.uc.AddMember(c.Context(), domain.AddMemberCommand{
-		SquadID: c.Params("squadID"),
-		ActorID: middleware.UserIDFrom(c),
-		Phone:   req.Phone,
+		SquadID:  c.Params("squadID"),
+		ActorID:  middleware.UserIDFrom(c),
+		Username: req.Username,
 	})
 	if err != nil {
 		return response.Error(c, errorStatus(err), err)

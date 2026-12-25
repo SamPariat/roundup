@@ -16,9 +16,9 @@ func TestErrorStatus(t *testing.T) {
 		err  error
 		want int
 	}{
-		{domain.ErrInvalidPhone, fiber.StatusBadRequest},
+		{domain.ErrInvalidUsername, fiber.StatusBadRequest},
+		{domain.ErrInvalidUserID, fiber.StatusBadRequest},
 		{domain.ErrInvalidName, fiber.StatusBadRequest},
-		{domain.ErrTooManyPhones, fiber.StatusBadRequest},
 		{domain.ErrInvalidToken, fiber.StatusBadRequest},
 		{domain.ErrInvalidPlatform, fiber.StatusBadRequest},
 		{domain.ErrInvalidSquadName, fiber.StatusBadRequest},
@@ -29,10 +29,11 @@ func TestErrorStatus(t *testing.T) {
 		{domain.ErrDeviceTokenNotFound, fiber.StatusNotFound},
 		{domain.ErrSquadNotFound, fiber.StatusNotFound},
 		{domain.ErrMemberNotFound, fiber.StatusNotFound},
-		{domain.ErrPhoneTaken, fiber.StatusConflict},
+		{domain.ErrUsernameTaken, fiber.StatusConflict},
 		{domain.ErrAlreadyMember, fiber.StatusConflict},
 		{domain.ErrSquadFull, fiber.StatusConflict},
 		{domain.ErrLastAdmin, fiber.StatusConflict},
+		{domain.ErrAuthServiceUnavailable, fiber.StatusServiceUnavailable},
 		{domainerr.New(domain.ErrSquadNotFound, "s1"), fiber.StatusNotFound},
 		{errors.New("boom"), fiber.StatusInternalServerError},
 	}

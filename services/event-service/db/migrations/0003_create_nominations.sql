@@ -6,19 +6,23 @@
 -- +goose Up
 CREATE TABLE IF NOT EXISTS nominations
 (
-    event_id     UUID        NOT NULL REFERENCES events (id) ON DELETE CASCADE,
-    place_id     TEXT        NOT NULL,
-    name         TEXT        NOT NULL,
-    address      TEXT        NOT NULL DEFAULT '',
-    lat          DOUBLE PRECISION NOT NULL DEFAULT 0,
-    lng          DOUBLE PRECISION NOT NULL DEFAULT 0,
-    rating       REAL        NOT NULL DEFAULT 0,
-    price_level  INTEGER     NOT NULL DEFAULT 0,
-    photo_url    TEXT        NOT NULL DEFAULT '',
-    photo_width  INTEGER     NOT NULL DEFAULT 0,
-    photo_height INTEGER     NOT NULL DEFAULT 0,
-    nominated_by UUID        NOT NULL,
-    nominated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    event_id          UUID             NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+    place_id          TEXT             NOT NULL,
+    name              TEXT             NOT NULL,
+    address           TEXT             NOT NULL DEFAULT '',
+    lat               DOUBLE PRECISION NOT NULL DEFAULT 0,
+    lng               DOUBLE PRECISION NOT NULL DEFAULT 0,
+    rating            REAL             NOT NULL DEFAULT 0,
+    price_level       INTEGER          NOT NULL DEFAULT 0,
+    -- The photo's reference, not its URL, which expires.
+    photo_ref         TEXT             NOT NULL DEFAULT '',
+    photo_width       INTEGER          NOT NULL DEFAULT 0,
+    photo_height      INTEGER          NOT NULL DEFAULT 0,
+    nominated_by      UUID             NOT NULL,
+    nominated_at      TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
+    -- Google requires crediting the author wherever the photo is shown.
+    photo_author_name TEXT             NOT NULL DEFAULT '',
+    photo_author_uri  TEXT             NOT NULL DEFAULT '',
 
     PRIMARY KEY (event_id, place_id)
 );

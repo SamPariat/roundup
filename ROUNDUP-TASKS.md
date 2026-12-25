@@ -81,7 +81,7 @@ A test deploy. All five services run in one container on one Render Starter web 
 - [x] `render.yaml` Blueprint (secrets as `sync: false`)
 - [x] `scripts/supabase-bootstrap.sql`: roles, schemas, search_path
 - [ ] Create the Supabase project (Singapore), disable the Data API, run the bootstrap SQL
-- [ ] Create the Render Blueprint from the repo and enter the secrets (pooler DSNs, JWT keys, Maps key, CORS origin)
+- [ ] Create the Render Blueprint from the repo and enter the secrets (pooler DSNs, JWT keys, WebAuthn domain and origins, Maps key, CORS origin)
 - [ ] Create the deploy hook; add `RENDER_DEPLOY_HOOK_URL` and the four `*_POSTGRES_DSN` secrets to GitHub
 - [ ] Create the UI static site from `roundup-ui/render.yaml`; set the backend URL in its `/api/*` rewrite
 - [ ] Move the Render workspace and the Supabase organization to Pro before the first deploy
@@ -124,6 +124,7 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 - [x] Answer 501 for route groups whose service isn't built yet
 - [ ] Proxy the billing routes once billing-service exists
 - [x] Block external `POST /api/v1/users` (only auth-service creates users, directly)
+- [x] Internal routes need `X-Internal-Caller`, which the gateway deletes from every client request
 - [x] `/internal/v1/*` is unreachable through the gateway (it only mounts `/api/v1`)
 - [x] Upstream down or slow → 502
 - [x] Request ID generation (UUID v4) and forwarding as `X-Request-Id`
@@ -135,13 +136,13 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 - [x] Strip any client-sent `X-User-ID` on every request
 - [x] Read `Authorization: Bearer <token>`, verify with `shared/authtoken` (EdDSA only, iss/aud/exp)
 - [x] Return 401 if the token is missing or invalid
-- [x] Public routes: `/api/v1/auth/*` (except `DELETE /api/v1/auth/sessions`), `/health`
-- [x] Protect `DELETE /api/v1/auth/sessions` (log out everywhere)
+- [x] Public routes: `/api/v1/auth/*` (except the signed-in routes below), `/health`
+- [x] Protect `DELETE /api/v1/auth/sessions` (log out everywhere) and the passkey management routes (`/auth/passkeys`, `/auth/passkeys/add/*`)
 - [x] Trust several public keys (`JWT_PUBLIC_KEYS`, picked by the token's `kid`), so the signing key can be replaced
 
 ### Rate limiting
 
-- [x] Rate limit `/api/v1/auth/*` by IP: 20 requests per 15 minutes, in memory per gateway instance (protects OTP sending)
+- [x] Rate limit `/api/v1/auth/*` by IP: 20 requests per 15 minutes, in memory per gateway instance (slows mass signups and guessing)
 - [x] Separate limit for refresh and logout: 300 per 15 minutes (many mobile users share one IP)
 - [x] Count IPv6 clients by /64 network
 - [ ] Rate limit by user ID for authenticated routes
@@ -160,25 +161,25 @@ Access tokens are Ed25519 JWTs: the gateway verifies them locally with auth-serv
 
 ## Auth Service `[Go]`
 
-Custom auth — phone OTP + JWT. No Firebase Auth.
+Custom auth — passkeys (WebAuthn) + JWT. No passwords, no SMS, no Firebase Auth.
 
 ### Project setup
 
 - [x] `go mod init github.com/SamPariat/roundup/services/auth-service` and add to `go.work`
 - [x] Copy the `services/user-service` layout (`cmd/`, `internal/{domain,application,adapters,transport,config}`, `db/`)
 - [x] Add `gofiber/fiber/v3`, `jackc/pgx/v5`, `golang-jwt/jwt/v5` (via `shared/authtoken`)
-- [x] Create `internal/config/` — `PORT`, `POSTGRES_DSN`, `USER_SERVICE_URL`, `JWT_PRIVATE_KEY`, TTLs, `OTP_DEV_CODE` via `shared/env`
+- [x] Create `internal/config/` — `PORT`, `POSTGRES_DSN`, `USER_SERVICE_URL`, `JWT_PRIVATE_KEY`, TTLs, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS` via `shared/env`
 - [x] Write `.env.beta.example` and `.env.prod.example`
 - [x] Add to the root `Dockerfile` and the supervisor's services list
 - [x] `make jwt-keys` — Ed25519 keypair (private → auth, public → gateway); adds a missing gateway key from the existing private key
 
-### OTP login
+### Passkeys & recovery
 
-- [x] Define `OTPSender` port in `internal/domain/port.go`
-- [x] Console adapter for beta — logs the code; `OTP_DEV_CODE` accepted in beta only
-- [ ] SMS provider adapter for production (e.g. MSG91) — auth refuses to start in prod until it exists (**blocks launch**)
-- [x] Store OTP hashed with 5-minute expiry and an attempt counter (5 wrong guesses max)
-- [x] Rate limit OTP requests per phone number (3 per 15 minutes, counted in Postgres)
+- [x] WebAuthn behind a domain port (`go-webauthn/webauthn`): user verification and discoverable credentials required
+- [x] Sign up with name + unique username and a passkey; log in with the passkey alone
+- [x] One-time recovery code, stored hashed; using it replaces the passkeys, the code and all sessions
+- [x] Add and remove passkeys, gated by a fresh `addPasskeyToken`; the last one cannot be removed
+- [x] Single-use challenges and tokens; an account row lock orders logins, recovery and deletion
 
 ### Tokens & sessions
 
@@ -192,18 +193,21 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 
 ### Controllers (REST)
 
-- [x] `POST /api/v1/auth/otp/request` — send code to phone
-- [x] `POST /api/v1/auth/otp/verify` — verify code, create user via User Service, return tokens
+- [x] `POST /api/v1/auth/passkeys/register/begin` and `…/register/finish` — signup (and the end of a recovery)
+- [x] `POST /api/v1/auth/passkeys/login/begin` and `…/login/finish`
+- [x] `POST /api/v1/auth/recovery/begin`
+- [x] `POST /api/v1/auth/passkeys/add/begin` and `…/add/finish`; `GET /api/v1/auth/passkeys`, `DELETE …/passkeys/:passkeyID`
+- [x] `POST /internal/v1/users/:userID/revoke` — remove everything that can log in to an account
 - [x] `POST /api/v1/auth/refresh` — rotate refresh token, return a new pair
 - [x] `POST /api/v1/auth/logout` — revoke session
 - [x] `DELETE /api/v1/auth/sessions` — revoke all the user's sessions
 
 ### Tests
 
-- [x] Unit test OTP verify — wrong code, expired code, too many attempts
+- [x] Unit test signup, login, recovery and passkey changes — replayed or expired challenges are refused
 - [x] Unit test refresh rotation — a repeat within 10 seconds works, later reuse revokes the session
 - [x] Repository tests against real Postgres (`postgrestest`)
-- [x] E2E request → verify → refresh → logout (manual, through the gateway)
+- [ ] E2E sign up → log out → log in → recover (manual, through the gateway, with a virtual authenticator)
 
 ---
 
@@ -223,12 +227,13 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 
 ### Database schema (goose migrations)
 
-- [x] `0001_create_users.sql` — id, phone, email, name, avatar_url, deleted_at, created_at, updated_at
+- [x] `0001_create_users.sql` — id (from auth-service), username (unique, never reused), name, avatar_url, deleted_at, created_at, updated_at
 - [x] `0002_create_device_tokens.sql` — id, user_id, token, platform, created_at
 - [x] `0003_create_squads.sql` — id, name, avatar_url, created_by, created_at
 - [x] `0004_create_squad_members.sql` — squad_id, user_id, role, joined_at
-- [ ] `0005_create_friend_connections.sql` — user_id_a, user_id_b, created_at (unique pair)
-- [x] Add indexes: users(phone), squad_members(squad_id, user_id)
+- [x] `0005_create_squad_invites.sql` — table only; the invite routes are below
+- [ ] `0006_create_friend_connections.sql` — user_id_a, user_id_b, created_at (unique pair)
+- [x] Indexes: unique users(username), squad_members(squad_id, user_id) and (user_id), squad_invites(squad_id)
 
 ### Domain & repositories
 
@@ -239,21 +244,22 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 
 ### Use cases
 
-- [x] `UserUseCase.CreateOrGet(phone)` — idempotent by phone
+- [x] `UserUseCase.Create` — idempotent by the ID auth-service picks; a taken username is a 409
 - [x] `UserUseCase.Get(id)` — excludes soft-deleted
 - [x] `UserUseCase.UpdateProfile(id, name, avatarURL)`
-- [x] `UserUseCase.Delete(id)` — sets deleted_at
+- [x] `UserUseCase.Delete(id)` — revokes the logins on auth-service, then sets deleted_at
 - [x] `DeviceTokenUseCase.Register(userID, token, platform)` — upsert by token
 - [x] `DeviceTokenUseCase.Remove(userID, token)`
 - [ ] `DeviceTokenUseCase.ListForUsers(userIDs)` — batch for notification service
 - [x] `SquadUseCase` — create, get, edit, add/remove member, change role, list my squads (with member previews)
 - [x] Squad permissions from a Casbin policy (`internal/policy/policy.csv`, loaded into `shared/authz`); see `services/user-service/docs/PERMISSIONS.md`
-- [x] `UserUseCase.Lookup(phones)` — find which contacts are on Roundup
+- [ ] Squad invite links: create, revoke, preview and accept (7-day expiry, token stored hashed)
 - [ ] `FriendUseCase` — connect, list friends
 
 ### Controllers (REST)
 
-- [x] `POST /api/v1/users` — create or return user by phone (called by Auth Service)
+- [x] `POST /api/v1/users` — create a user, safe to repeat (called by Auth Service)
+- [x] `GET /internal/v1/usernames/:username` — is a username free (called by Auth Service)
 - [x] `GET /api/v1/users/me` — get own profile
 - [x] `PATCH /api/v1/users/me` — update name, avatar
 - [x] `DELETE /api/v1/users/me` — soft delete account
@@ -263,16 +269,17 @@ Custom auth — phone OTP + JWT. No Firebase Auth.
 - [x] `GET /api/v1/squads` — get my squads
 - [x] `GET /api/v1/squads/:id` — get squad with members, my role, `isMe` and `permissions`
 - [x] `PATCH /api/v1/squads/:id` — rename or change picture (needs `squad:edit`)
-- [x] `POST /api/v1/squads/:id/members` — add member
+- [x] `POST /api/v1/squads/:id/members` — add member by username
 - [x] `PATCH /api/v1/squads/:id/members/:userId` — make admin or demote
 - [x] `DELETE /api/v1/squads/:id/members/:userId` — remove member, or leave with your own ID
-- [x] `POST /api/v1/users/lookup` — which of these phone numbers are Roundup users
+- [ ] `POST` / `DELETE /api/v1/squads/:id/invites` — create a link, revoke all links
+- [ ] `POST /api/v1/squad-invites/preview` and `/accept` (plus the gateway route)
 - [ ] `POST /internal/v1/device-tokens/batch` — device tokens for a list of users (notification service)
 - [ ] `GET /api/v1/users/me/friends` — get friend list
 
 ### Tests
 
-- [x] Unit test `CreateOrGet` — duplicate calls return the same user
+- [x] Unit test `Create` — duplicate calls return the same user
 - [x] Test device token upsert — token moves to the new user (repository test)
 - [x] Integration test repository against local Postgres
 - [ ] E2E test `PATCH /api/v1/users/me` → updates name
@@ -428,7 +435,7 @@ No database and no domain logic. It calls each service's idempotent `/internal/v
 
 - [x] `0001_create_saved_venues.sql` — id, squad_id, user_id, place_id, name, saved_at
 - [x] `0002_create_venue_visits.sql` — id, squad_id, event_id, place_id, name, visited_at, avg_spend_in_paise
-- [x] `0003_add_venue_snapshots.sql` — address, rating, rating_count, price_level, photo on both tables, so lists render without a Google call
+- [x] Both tables keep a venue snapshot (address, rating, rating_count, price_level, photo and its author), so lists render without a Google call
 
 ### Use cases
 
@@ -479,6 +486,8 @@ Other services call `POST /internal/v1/notifications` directly when something ha
 - [ ] Log every send (success + failure)
 
 ### WhatsApp Business API
+
+Accounts have no phone number, so this first needs an opt-in one.
 
 - [ ] `SendTemplate(phone, templateName, params)`
 - [ ] Templates: `debt_reminder`, `outing_invite`, `debt_settled`
@@ -631,6 +640,9 @@ The client (`roundup-ui`) generates its typed API client from `shared/api/openap
 - [x] `TestRoutesAreDocumented` in auth, user, event and venue services (CI fails until the spec matches)
 - [ ] Same test in every new service
 - [ ] Land the billing spec before the handlers so the bill screens can start early
+- [ ] Passkey signup, login, recovery and passkey settings in `roundup-ui` (needed before this backend is deployed)
+- [ ] Add squad members by username, invite links and the `/join` screen in `roundup-ui`
+- [ ] Serve `apple-app-site-association` and `assetlinks.json` from the web app's domain
 
 ---
 
@@ -641,7 +653,7 @@ The client (`roundup-ui`) generates its typed API client from `shared/api/openap
 - [ ] HTTPS only (Render terminates TLS); only the gateway listens publicly, the rest bind loopback
 - [ ] Add Content Security Policy headers
 - [x] CORS — gateway `CORS_ALLOWED_ORIGINS`; set the real web origin in prod, and the admin domain once it exists
-- [ ] Penetration test auth flow (JWT forgery, OTP brute force)
+- [ ] Penetration test auth flow (JWT forgery, challenge replay, recovery code guessing)
 - [ ] Scan Docker images for vulnerabilities (Trivy in CI)
 
 ### Data & compliance
@@ -649,7 +661,7 @@ The client (`roundup-ui`) generates its typed API client from `shared/api/openap
 - [ ] GDPR data export — all user data as JSON
 - [ ] Account deletion — purge from every service
 - [ ] Data retention policy — delete inactive data after 2 years
-- [ ] Encrypt PII at rest (phone numbers)
+- [ ] Encrypt PII at rest (names)
 
 ### Performance
 

@@ -3,6 +3,7 @@ package http
 import (
 	"time"
 
+	"github.com/SamPariat/roundup/services/auth-service/internal/transport/http/dtos"
 	"github.com/SamPariat/roundup/shared/api"
 	"github.com/gofiber/fiber/v3"
 )
@@ -48,4 +49,15 @@ func clearedRefreshCookie(secure bool) *fiber.Cookie {
 	cookie.MaxAge = clearCookieMaxAge
 
 	return cookie
+}
+
+// moveRefreshTokenToCookie hands a web client its refresh token as the httpOnly
+// cookie and takes it out of the response body. Other clients keep it in the body.
+func moveRefreshTokenToCookie(c fiber.Ctx, pair *dtos.TokenPairResponse, secure bool) {
+	if !isWebClient(c) {
+		return
+	}
+
+	c.Cookie(refreshCookie(pair.RefreshToken, pair.RefreshTokenExpiresAt, secure))
+	pair.RefreshToken = ""
 }

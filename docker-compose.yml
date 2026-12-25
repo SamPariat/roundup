@@ -93,6 +93,9 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-beta}
       POSTGRES_DSN: postgres://user_user:user_pass@postgres-user:5432/users
+      # Deleting an account revokes its logins first. No depends_on: auth-service
+      # already depends on user-service, and this call is only made on request.
+      AUTH_SERVICE_URL: http://auth-service:3001
     ports:
       - "3002:3002"
     depends_on:

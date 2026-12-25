@@ -20,7 +20,7 @@ func TestError(t *testing.T) {
 		err     error
 		wantMsg string
 	}{
-		{"ClientErrorShowsMessage", fiber.StatusBadRequest, errors.New("phone must be in E.164 format"), "phone must be in E.164 format"},
+		{"ClientErrorShowsMessage", fiber.StatusBadRequest, errors.New("name must not be empty"), "name must not be empty"},
 		{"ServerErrorShowsMessage", fiber.StatusInternalServerError, internal, internal.Error()},
 	}
 

@@ -8,42 +8,67 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
-	// Marks a code used. Returns 0 rows if it was already consumed, so two
-	// concurrent verifications cannot both succeed.
-	ConsumeOTPCode(ctx context.Context, id int64) (int64, error)
-	// Counts codes sent to a phone since a time, for the per-phone request limit.
-	CountOTPCodesSince(ctx context.Context, arg CountOTPCodesSinceParams) (int64, error)
-	// Stores a newly sent code. Only its hash is kept.
-	CreateOTPCode(ctx context.Context, arg CreateOTPCodeParams) error
+	// How many passkeys a user has left.
+	CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error)
+	// Stores an issued challenge under the hash of its token.
+	CreateChallenge(ctx context.Context, arg CreateChallengeParams) error
+	// Stores a verified passkey.
+	CreatePasskey(ctx context.Context, arg CreatePasskeyParams) (Passkey, error)
+	// Stores the hash of a new account's recovery code.
+	CreateRecoveryCode(ctx context.Context, arg CreateRecoveryCodeParams) error
 	// Stores the hash of a refresh token issued for a session. A repeated refresh
 	// issues the same token again, which changes nothing.
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	// Starts a login session for a user and returns its ID.
 	CreateSession(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
+	// Removes expired rows. Rows another transaction holds are skipped, not waited
+	// for, so this cleanup can never deadlock a login.
+	DeleteExpiredChallenges(ctx context.Context) error
 	// Removes a session's expired tokens. Used tokens that have not expired stay:
 	// they are how reuse is detected.
 	DeleteExpiredRefreshTokens(ctx context.Context, sessionID uuid.UUID) error
-	// Returns the most recent code for a phone; only that one can be verified.
-	// id breaks ties between codes created in the same instant.
-	GetLatestOTPCode(ctx context.Context, phone string) (OtpCode, error)
+	// Removes one passkey, only for its owner.
+	DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error)
+	// Removes every passkey of a user.
+	DeletePasskeys(ctx context.Context, userID uuid.UUID) error
+	// Removes a user's code, and with it the account.
+	DeleteRecoveryCode(ctx context.Context, userID uuid.UUID) error
+	// Removes every challenge and add-passkey token of a user.
+	DeleteUserChallenges(ctx context.Context, userID pgtype.UUID) error
+	// Looks a challenge up by its token's hash.
+	GetChallenge(ctx context.Context, tokenHash []byte) (WebauthnChallenge, error)
+	// Whose code this is.
+	GetRecoveryCodeUser(ctx context.Context, codeHash []byte) (uuid.UUID, error)
 	// Looks a refresh token up by hash, with its session's user and revocation
 	// state, so a refresh can be checked in one query.
 	GetRefreshToken(ctx context.Context, tokenHash []byte) (GetRefreshTokenRow, error)
-	// Counts one wrong guess against a code.
-	IncrementOTPAttempts(ctx context.Context, id int64) error
+	// A user's passkeys, oldest first.
+	ListPasskeys(ctx context.Context, userID uuid.UUID) ([]Passkey, error)
+	// Makes transactions on one account's credentials take turns. No row means
+	// there is no account.
+	LockAccount(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
 	// Makes rotations of one session take turns. Otherwise two of them can each
 	// wait for a token row the other has locked.
 	LockSession(ctx context.Context, id uuid.UUID) error
 	// Records when a refresh token was first used. A repeat changes nothing, so it
 	// cannot extend the time a used token still works.
 	MarkRefreshTokenUsed(ctx context.Context, id int64) error
+	// Swaps a used code for a new one, and locks the account like LockAccount.
+	// Returns 0 rows if the old code was already replaced.
+	ReplaceRecoveryCode(ctx context.Context, arg ReplaceRecoveryCodeParams) (int64, error)
 	// Ends a session; every refresh token in it stops working.
 	RevokeSession(ctx context.Context, id uuid.UUID) error
 	// Ends every session of a user.
 	RevokeUserSessions(ctx context.Context, userID uuid.UUID) error
+	// Uses a challenge up by deleting it. Of two concurrent callers, one gets 0 rows.
+	UseChallenge(ctx context.Context, arg UseChallengeParams) (int64, error)
+	// Records a login with a passkey and its new sign count. Returns 0 rows if the
+	// passkey was removed since it was verified.
+	UsePasskey(ctx context.Context, arg UsePasskeyParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)
